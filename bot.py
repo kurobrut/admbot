@@ -835,6 +835,52 @@ class CloseTicketView(discord.ui.View):
             await safe_send(interaction, "❌ Discord rejected the ticket deletion.", ephemeral=True)
 
 
+async def send_mod_log(guild, title, description, color=GRAY, file=None):
+    channel = get_config_channel(guild, "mod_log_channel_id")
+    if channel is None:
+        return False
+    try:
+        embed = discord.Embed(title=title, description=description[:4000], color=color)
+        embed.timestamp = discord.utils.utcnow()
+        embed.set_footer(text="Miau Cat • Moderation Log")
+        await channel.send(embed=embed, file=file)
+        return True
+    except (discord.Forbidden, discord.HTTPException):
+        log.exception("Could not send mod log for guild %s.", guild.id)
+        return False
+
+
+@bot.tree.command(name="setupmodlog", description="Set the moderation and ticket log channel.")
+@app_commands.guild_only()
+@app_commands.default_permissions(administrator=True)
+async def setupmodlog(interaction: discord.Interaction, channel: discord.TextChannel):
+    if not interaction.user.guild_permissions.administrator:
+        return await safe_send(interaction, "❌ Administrator permission is required.", ephemeral=True)
+    missing = missing_bot_permissions(channel, ("View Channel", "view_channel"), ("Send Messages", "send_messages"), ("Embed Links", "embed_links"), ("Attach Files", "attach_files"))
+    if missing:
+        return await safe_send(interaction, format_missing(missing, "the log channel"), ephemeral=True)
+    cfg = get_guild_config(interaction.guild.id)
+    cfg["mod_log_channel_id"] = channel.id
+    save_config(cfg, interaction.guild.id)
+    await safe_send(interaction, f"✅ Mod logs will be sent to {channel.mention}.", ephemeral=True)
+    await send_mod_log(interaction.guild, "Mod log configured", f"Configured by {interaction.user.mention}.", GREEN)
+
+
+@bot.tree.command(name="testhoneypot", description="Check honeypot permissions without kicking anyone.")
+@app_commands.guild_only()
+@app_commands.default_permissions(administrator=True)
+async def testhoneypot(interaction: discord.Interaction):
+    if not interaction.user.guild_permissions.administrator:
+        return await safe_send(interaction, "❌ Administrator permission is required.", ephemeral=True)
+    channel = get_config_channel(interaction.guild, "honeypot_channel_id")
+    if channel is None:
+        return await safe_send(interaction, "❌ Honeypot is not configured. Run /setuphoneypot first.", ephemeral=True)
+    missing = missing_bot_permissions(channel, ("View Channel", "view_channel"), ("Send Messages", "send_messages"), ("Embed Links", "embed_links"), ("Read Message History", "read_message_history"), ("Manage Messages", "manage_messages"))
+    if interaction.guild.me is None or not interaction.guild.me.guild_permissions.kick_members:
+        missing.append("Kick Members")
+    result = "✅ Honeypot permissions look good." if not missing else "❌ Missing: " + ", ".join(missing)
+    await safe_send(interaction, result + f"\nChannel: {channel.mention}\nNo one was kicked.", ephemeral=True)
+
 # =========================================================
 # SETUP COMMANDS (administrator only)
 # =========================================================
@@ -993,6 +1039,7 @@ async def setuphoneypot(
         ("Send Messages", "send_messages"),
         ("Embed Links", "embed_links"),
         ("Read Message History", "read_message_history"),
+        ("Manage Messages", "manage_messages"),
     )
     if missing:
         return await safe_send(interaction, format_missing(missing, "that channel"), ephemeral=True)
@@ -1071,7 +1118,7 @@ async def setupjoins(
 
     cfg = get_guild_config(interaction.guild.id)
     cfg["welcome_goodbye_channel_id"] = welcome_goodbye_channel.id
-    save_config(config)
+    save_config(cfg, interaction.guild.id)
     await safe_send(interaction, "♡ Welcome/goodbye system configured!", ephemeral=True)
 
 
@@ -1093,7 +1140,7 @@ async def setupproof(interaction: discord.Interaction, proof_channel: discord.Te
 
     cfg = get_guild_config(interaction.guild.id)
     cfg["proof_channel_id"] = proof_channel.id
-    save_config(config)
+    save_config(cfg, interaction.guild.id)
     await safe_send(
         interaction,
         f"♡ Proof channel configured successfully!\n\n📸 Proof Channel: {proof_channel.mention}",
@@ -1996,10 +2043,8 @@ async def honeypot_on_message(message: discord.Message):
                 description="Anyone who sends a message here will be automatically kicked.",
                 color=RED,
             )
-            bypass_ids = config.get("honeypot_bypass_role_ids", [])
-            bypass_mentions = [role.mention for role_id in bypass_ids if (role := guild.get_role(int(role_id))) is not None]
             embed.add_field(name="🪣 Kicks", value=f"**{kicks}**", inline=False)
-            embed.set_footer(text="Honeypot protection")
+            embed.set_footer(text="Miau Cat protection")
             embed.timestamp = discord.utils.utcnow()
             await panel.edit(embed=embed)
     except (discord.NotFound, discord.Forbidden, discord.HTTPException, TypeError, ValueError):
