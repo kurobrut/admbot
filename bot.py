@@ -69,6 +69,7 @@ def keep_alive():
 # while /setup commands still work between restarts.
 
 CONFIG_FILE = os.getenv("CONFIG_FILE", "config.json")
+GUILD_CONFIG_FILE = os.getenv("GUILD_CONFIG_FILE", "guild_config.json")
 
 CONFIG_ENV_KEYS = {
     "panel_channel_id": "PANEL_CHANNEL_ID",
@@ -131,6 +132,11 @@ def save_config(data, guild_id=None):
         return
     guild_id = int(guild_id)
     guild_configs[guild_id] = data
+    try:
+        with open(GUILD_CONFIG_FILE, "w", encoding="utf-8") as file:
+            json.dump({str(key): value for key, value in guild_configs.items()}, file, indent=2)
+    except OSError as error:
+        log.warning("Could not save local per-server config: %s", error)
     database_url = os.getenv("DATABASE_URL")
     if not database_url:
         log.warning("DATABASE_URL is not set; guild %s settings may not survive restart.", guild_id)
@@ -163,10 +169,11 @@ def load_config_from_database():
                 if legacy and isinstance(legacy[0], dict):
                     config.update(legacy[0])
                 rows = connection.execute("SELECT guild_id,data FROM bot_guild_config").fetchall()
-                guild_configs.clear()
                 for guild_id, data in rows:
                     if isinstance(data, dict):
                         guild_configs[int(guild_id)] = data
+                if guild_configs:
+                    legacy_config_claimed = True
             log.info("Database ready; restored %d guild configuration(s).", len(guild_configs))
             return
         except Exception:
@@ -174,6 +181,24 @@ def load_config_from_database():
             if attempt < 3:
                 import time
                 time.sleep(attempt * 2)
+
+
+def load_guild_configs_local():
+    global legacy_config_claimed
+    if not os.path.exists(GUILD_CONFIG_FILE):
+        return
+    try:
+        with open(GUILD_CONFIG_FILE, "r", encoding="utf-8") as file:
+            loaded = json.load(file)
+        if isinstance(loaded, dict):
+            for guild_id, data in loaded.items():
+                if str(guild_id).isdigit() and isinstance(data, dict):
+                    guild_configs[int(guild_id)] = data
+            if guild_configs:
+                legacy_config_claimed = True
+                log.info("Restored %d per-server configuration(s) from local storage.", len(guild_configs))
+    except (OSError, json.JSONDecodeError):
+        log.exception("Could not load local per-server configuration.")
 
 
 def load_config():
@@ -236,6 +261,7 @@ intents.message_content = True  # only needed for the !vouch prefix command
 
 class AliBot(commands.Bot):
     async def setup_hook(self):
+        await asyncio.to_thread(load_guild_configs_local)
         await asyncio.to_thread(load_config_from_database)
         self.add_view(TicketView())
         self.add_view(CloseTicketView())
