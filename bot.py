@@ -1218,12 +1218,11 @@ async def status(interaction: discord.Interaction, state: app_commands.Choice[st
         ("View Channel", "view_channel"),
         ("Read Message History", "read_message_history"),
         ("Send Messages", "send_messages"),
-        ("Manage Channels", "manage_channels"),
     )
     if missing:
         return await safe_send(interaction, format_missing(missing, "the status channel"), ephemeral=True)
 
-    title, description, color, channel_name = STATES[state.value]
+    title, description, color, _channel_name = STATES[state.value]
     try:
         # Reuse the existing status post instead of sending a new one every time.
         # Also clean up older status posts left by previous versions of the command.
@@ -1248,7 +1247,8 @@ async def status(interaction: discord.Interaction, state: app_commands.Choice[st
         else:
             await channel.send(embed=embed)
 
-        pending_renames[channel.id] = channel_name
+        # Avoid PATCHing the channel name on every status change. Discord applies
+        # a strict channel-edit rate limit; the embed is updated in place above.
         await safe_send(interaction, f"♡ Shop status changed to **{state.name}**.", ephemeral=True)
     except discord.HTTPException as error:
         log.error("Status HTTP error: %s", error)
