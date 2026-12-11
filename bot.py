@@ -192,8 +192,15 @@ def load_config():
         elif key not in data:
             data[key] = None
             changed = True
+    # Bootstrap/update only the local file here. Do NOT call save_config(),
+    # because it also writes to PostgreSQL. On ephemeral hosts, a missing local
+    # config.json must never overwrite the durable database before it is loaded.
     if changed or not os.path.exists(CONFIG_FILE):
-        save_config(data)
+        try:
+            with open(CONFIG_FILE, "w", encoding="utf-8") as file:
+                json.dump(data, file, indent=2)
+        except OSError as error:
+            log.warning("Could not initialize local config %s: %s", CONFIG_FILE, error)
     return data
 
 
