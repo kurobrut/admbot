@@ -968,6 +968,45 @@ async def removestaffrole(interaction: discord.Interaction, role: discord.Role):
     await safe_send(interaction, f"♡ Removed {role.mention} from the staff team. Existing ticket permissions are unchanged; new tickets will use the updated staff list.", ephemeral=True)
 
 
+@bot.tree.command(name="setuphoneypot", description="Post the honeypot warning panel.")
+@app_commands.guild_only()
+@app_commands.default_permissions(administrator=True)
+async def setuphoneypot(interaction: discord.Interaction, channel: discord.TextChannel):
+    if not interaction.user.guild_permissions.administrator:
+        return await safe_send(interaction, "❌ You need **Administrator** permission.", ephemeral=True)
+
+    missing = missing_bot_permissions(
+        channel,
+        ("View Channel", "view_channel"),
+        ("Send Messages", "send_messages"),
+        ("Embed Links", "embed_links"),
+        ("Read Message History", "read_message_history"),
+    )
+    if missing:
+        return await safe_send(interaction, format_missing(missing, "that channel"), ephemeral=True)
+
+    me = interaction.guild.me
+    if me is None or not me.guild_permissions.kick_members:
+        return await safe_send(interaction, "❌ I need the **Kick Members** server permission to run the honeypot.", ephemeral=True)
+
+    config["honeypot_channel_id"] = channel.id
+    config["honeypot_kicks"] = 0
+    config["honeypot_panel_message_id"] = None
+    save_config(config)
+
+    embed = discord.Embed(
+        title="🚫 DO NOT SEND MESSAGES IN THIS CHANNEL",
+        description="This channel is used to catch spam bots. Any messages sent here by bot accounts will result in an automatic kick.",
+        color=RED,
+    )
+    embed.add_field(name="🪣 Kicks", value="**0**", inline=False)
+    embed.set_footer(text="Honeypot protection • Bot accounts only")
+    embed.timestamp = discord.utils.utcnow()
+    panel = await channel.send(embed=embed)
+    config["honeypot_panel_message_id"] = panel.id
+    save_config(config)
+    await safe_send(interaction, f"♡ Honeypot panel posted in {channel.mention}.", ephemeral=True)
+
 @bot.tree.command(name="setupstatus", description="Configure the shop status channel.")
 @app_commands.guild_only()
 @app_commands.default_permissions(administrator=True)
@@ -1835,6 +1874,69 @@ async def on_app_command_error(interaction: discord.Interaction, error: app_comm
         message = "❌ Something went wrong while running that command. Check the bot logs."
     await safe_send(interaction, message, ephemeral=True)
 
+
+@bot.listen("on_message")
+async def honeypot_on_message(message: discord.Message):
+    """Kick bot accounts that post in the configured honeypot channel."""
+    if message.guild is None or message.author.id == bot.user.id:
+        return
+    if not message.author.bot or message.webhook_id is not None:
+        return
+
+    try:
+        honeypot_channel_id = int(config.get("honeypot_channel_id") or 0)
+    except (TypeError, ValueError):
+        return
+    if message.channel.id != honeypot_channel_id:
+        return
+
+    trusted_ids = config.get("honeypot_exempt_bot_ids") or []
+    try:
+        trusted_ids = {int(value) for value in trusted_ids}
+    except (TypeError, ValueError):
+        trusted_ids = set()
+    if message.author.id in trusted_ids:
+        return
+
+    guild = message.guild
+    member = message.author if isinstance(message.author, discord.Member) else guild.get_member(message.author.id)
+    me = guild.me
+    if member is None or me is None or not me.guild_permissions.kick_members:
+        return
+    if member.id == guild.owner_id or member.top_role >= me.top_role:
+        return
+
+    try:
+        await member.kick(reason="Honeypot: bot account sent a message in the honeypot channel.")
+    except discord.Forbidden:
+        log.warning("Could not kick honeypot bot %s (%s): permission or role hierarchy.", member, member.id)
+        return
+    except discord.HTTPException:
+        log.exception("Failed to kick honeypot bot %s (%s).", member, member.id)
+        return
+
+    try:
+        kicks = int(config.get("honeypot_kicks") or 0) + 1
+    except (TypeError, ValueError):
+        kicks = 1
+    config["honeypot_kicks"] = kicks
+    save_config(config)
+
+    try:
+        panel_id = int(config.get("honeypot_panel_message_id") or 0)
+        panel = await message.channel.fetch_message(panel_id) if panel_id else None
+        if panel is not None:
+            embed = discord.Embed(
+                title="🚫 DO NOT SEND MESSAGES IN THIS CHANNEL",
+                description="This channel is used to catch spam bots. Any messages sent here by bot accounts will result in an automatic kick.",
+                color=RED,
+            )
+            embed.add_field(name="🪣 Kicks", value=f"**{kicks}**", inline=False)
+            embed.set_footer(text="Honeypot protection • Bot accounts only")
+            embed.timestamp = discord.utils.utcnow()
+            await panel.edit(embed=embed)
+    except (discord.NotFound, discord.Forbidden, discord.HTTPException, TypeError, ValueError):
+        log.warning("Could not update the honeypot panel counter.")
 
 @bot.event
 async def on_ready():
