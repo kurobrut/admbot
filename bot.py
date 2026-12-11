@@ -1003,11 +1003,11 @@ async def setuphoneypot(interaction: discord.Interaction, channel: discord.TextC
 
     embed = discord.Embed(
         title="🚫 DO NOT SEND MESSAGES IN THIS CHANNEL",
-        description="This channel is used to catch spam bots. Any messages sent here by bot accounts will result in an automatic kick.",
+        description="This channel is a honeypot. Anyone who sends a message here will be automatically kicked, except the server owner and co-owners.",
         color=RED,
     )
     embed.add_field(name="🪣 Kicks", value="**0**", inline=False)
-    embed.set_footer(text="Honeypot protection • Bot accounts only")
+    embed.set_footer(text="Honeypot protection • Owner and co-owner exempt")
     embed.timestamp = discord.utils.utcnow()
     panel = await channel.send(embed=embed)
     config["honeypot_panel_message_id"] = panel.id
@@ -1930,6 +1930,29 @@ async def honeypot_on_message(message: discord.Message):
     except discord.HTTPException:
         log.exception("Failed to kick honeypot member %s (%s).", member, member.id)
         return
+
+    # Only remove the triggering message after the kick succeeds.
+    try:
+        await message.delete()
+    except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+        log.warning("Could not delete honeypot message from %s (%s).", member, member.id)
+
+    # A kicked member may still receive DMs, but their privacy settings can block them.
+    try:
+        notice = discord.Embed(
+            title="🚫 You were removed from a server",
+            description=(
+                f"You were automatically kicked from **{guild.name}** because you sent a message "
+                "in its honeypot channel. This channel is monitored to catch unwanted messages. "
+                "If you believe this was a mistake, contact the server staff."
+            ),
+            color=RED,
+        )
+        notice.set_footer(text="Automated honeypot moderation")
+        notice.timestamp = discord.utils.utcnow()
+        await member.send(embed=notice)
+    except (discord.Forbidden, discord.HTTPException):
+        log.info("Could not DM kicked honeypot member %s (%s); their DMs may be closed.", member, member.id)
 
     try:
         kicks = int(config.get("honeypot_kicks") or 0) + 1
