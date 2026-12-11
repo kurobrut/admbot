@@ -700,100 +700,73 @@ class TicketView(discord.ui.View):
     def __init__(self):
         super().__init__(timeout=None)
 
-    @discord.ui.button(
-        label="Open Ticket",
-        emoji="🎫",
-        style=discord.ButtonStyle.primary,
-        custom_id="ali_adm_open_ticket",
-    )
+    @discord.ui.button(label="Open Ticket", emoji="🎫", style=discord.ButtonStyle.primary, custom_id="ali_adm_open_ticket")
     async def open_ticket(self, interaction: discord.Interaction, button: discord.ui.Button):
-        guild = interaction.guild
-        if guild is None:
+        if interaction.guild is None:
             return await safe_send(interaction, "❌ This button can only be used in a server.", ephemeral=True)
+        await interaction.response.send_message("♡ Select what you need help with:", view=TicketCategoryView(), ephemeral=True)
 
-        category = get_config_channel(guild, "ticket_category_id", discord.CategoryChannel)
-        if category is None:
-            return await safe_send(interaction, "❌ The ticket category hasn't been configured yet.", ephemeral=True)
 
-        me = guild.me
-        if me is None:
-            return await safe_send(interaction, "❌ I couldn't find my server member information.", ephemeral=True)
+class TicketCategoryView(discord.ui.View):
+    def __init__(self):
+        super().__init__(timeout=90)
 
-        perms = category.permissions_for(me)
-        missing = [
-            name
-            for name, attr in (("View Channel", "view_channel"), ("Manage Channels", "manage_channels"))
-            if not getattr(perms, attr, False)
-        ]
-        if missing:
-            return await safe_send(interaction, format_missing(missing, "the ticket category"), ephemeral=True)
+    @discord.ui.select(placeholder="Choose a ticket category...", min_values=1, max_values=1, options=[
+        discord.SelectOption(label="General Support", value="General Support", emoji="💬"),
+        discord.SelectOption(label="Custom Order", value="Custom Order", emoji="🏡"),
+        discord.SelectOption(label="Payment", value="Payment", emoji="💳"),
+        discord.SelectOption(label="Technical Help", value="Technical Help", emoji="🛠️"),
+        discord.SelectOption(label="Other", value="Other", emoji="📩"),
+    ])
+    async def choose_category(self, interaction: discord.Interaction, select: discord.ui.Select):
+        await create_ticket_for_interaction(interaction, select.values[0])
 
-        existing = discord.utils.find(
-            lambda c: ticket_owner_id(c) == interaction.user.id, guild.text_channels
+
+async def create_ticket_for_interaction(interaction: discord.Interaction, ticket_type: str):
+    guild = interaction.guild
+    if guild is None:
+        return await safe_send(interaction, "❌ This can only be used in a server.", ephemeral=True)
+    category = get_config_channel(guild, "ticket_category_id", discord.CategoryChannel)
+    if category is None:
+        return await safe_send(interaction, "❌ The ticket category has not been configured.", ephemeral=True)
+    me = guild.me
+    if me is None:
+        return await safe_send(interaction, "❌ I could not find my server member information.", ephemeral=True)
+    perms = category.permissions_for(me)
+    missing = [name for name, attr in (("View Channel", "view_channel"), ("Manage Channels", "manage_channels")) if not getattr(perms, attr, False)]
+    if missing:
+        return await safe_send(interaction, format_missing(missing, "the ticket category"), ephemeral=True)
+    existing = discord.utils.find(lambda c: ticket_owner_id(c) == interaction.user.id, guild.text_channels)
+    if existing:
+        return await safe_send(interaction, f"❌ You already have an open ticket: {existing.mention}", ephemeral=True)
+    overwrites = {
+        guild.default_role: discord.PermissionOverwrite(view_channel=False),
+        me: discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True, manage_channels=True, embed_links=True, attach_files=True),
+        interaction.user: discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True, attach_files=True, embed_links=True),
+    }
+    for staff_role_id in get_staff_role_ids(guild.id):
+        staff_role = guild.get_role(staff_role_id)
+        if staff_role:
+            overwrites[staff_role] = discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True, manage_channels=True, attach_files=True, embed_links=True)
+    await interaction.response.defer(ephemeral=True)
+    now = int(discord.utils.utcnow().timestamp())
+    try:
+        ticket_channel = await guild.create_text_channel(
+            name=f"ticket-{ticket_type.lower().replace(' ', '-')}-{ticket_username(interaction.user)}"[:90],
+            category=category,
+            overwrites=overwrites,
+            topic=f"{TICKET_TOPIC_PREFIX}{interaction.user.id}:{now}:0:{now}:type={ticket_type}",
+            reason=f"{ticket_type} ticket opened by {interaction.user}",
         )
-        if existing:
-            return await safe_send(interaction, f"❌ You already have an open ticket: {existing.mention}", ephemeral=True)
-
-        overwrites = {
-            guild.default_role: discord.PermissionOverwrite(view_channel=False),
-            me: discord.PermissionOverwrite(
-                view_channel=True, send_messages=True, read_message_history=True,
-                manage_channels=True, embed_links=True, attach_files=True,
-            ),
-            interaction.user: discord.PermissionOverwrite(
-                view_channel=True, send_messages=True, read_message_history=True,
-                attach_files=True, embed_links=True,
-            ),
-        }
-        for staff_role_id in get_staff_role_ids(guild.id):
-            staff_role = guild.get_role(staff_role_id)
-            if staff_role:
-                overwrites[staff_role] = discord.PermissionOverwrite(
-                    view_channel=True, send_messages=True, read_message_history=True,
-                    manage_channels=True, attach_files=True, embed_links=True,
-                )
-
-        await interaction.response.defer(ephemeral=True)
-        try:
-            ticket_channel = await guild.create_text_channel(
-                name=f"ticket-{ticket_username(interaction.user)}"[:90],
-                category=category,
-                overwrites=overwrites,
-                topic=f"{TICKET_TOPIC_PREFIX}{interaction.user.id}:"
-                      f"{int(discord.utils.utcnow().timestamp())}:0:{int(discord.utils.utcnow().timestamp())}",
-                reason=f"Ticket opened by {interaction.user}",
-            )
-            embed = styled_embed(
-                title="୨୧・𝘴𝘶𝘱𝘱𝘰𝘳𝘵 𝘵𝘪𝘤𝘬𝘦𝘵𝘴 ♡",
-                description=(
-                    f"Welcome {interaction.user.mention}! ♡\n\n"
-                    "Thank you for contacting **ali's adm house**!\n\n"
-                    "Please tell us what you need help with.\n\n"
-                    "୨୧ **House:**\n୨୧ **Build type:**\n\n"
-                    "A staff member will be with you shortly. ♡"
-                ),
-            )
-            await ticket_channel.send(
-                content=interaction.user.mention,
-                embed=embed,
-                view=CloseTicketView(),
-                allowed_mentions=discord.AllowedMentions(users=[interaction.user]),
-            )
-            await interaction.followup.send(
-                f"🎫 Your ticket has been created: {ticket_channel.mention}", ephemeral=True
-            )
-            await send_mod_log(guild, "Ticket opened", f"{ticket_channel.mention} opened by {interaction.user.mention}.", GREEN)
-        except discord.Forbidden:
-            await interaction.followup.send(
-                "❌ Discord denied ticket creation. Check **Manage Channels**, **View Channel**, and role hierarchy.",
-                ephemeral=True,
-            )
-        except discord.HTTPException as error:
-            log.error("Ticket create HTTP error: %s", error)
-            await interaction.followup.send(
-                "❌ Discord returned an error while creating the ticket.", ephemeral=True
-            )
-
+        embed = styled_embed("୨୧・𝘴𝘶𝘱𝘱𝘰𝘳𝘵 𝘵𝘪𝘤𝘬𝘦𝘵𝘴 ♡", f"Welcome {interaction.user.mention}! ♡\n\nThank you for contacting ali's adm house!\n\n**Category:** {ticket_type}\n\nPlease tell us what you need help with.\n\n୨୧ **House:**\n୨୧ **Build type:**\n\nA staff member will be with you shortly. ♡")
+        await ticket_channel.send(content=interaction.user.mention, embed=embed, view=CloseTicketView(), allowed_mentions=discord.AllowedMentions(users=[interaction.user]))
+        await interaction.followup.send(f"🎫 Your {ticket_type.lower()} ticket has been created: {ticket_channel.mention}", ephemeral=True)
+        await send_mod_log(guild, "Ticket opened", f"Category: **{ticket_type}**\n{ticket_channel.mention} opened by {interaction.user.mention}.", GREEN)
+    except discord.Forbidden:
+        await interaction.followup.send("❌ Discord denied ticket creation. Check **Manage Channels**, **View Channel**, and role hierarchy.", ephemeral=True)
+    except discord.HTTPException as error:
+        log.error("Ticket create HTTP error: %s", error)
+        await interaction.followup.send("❌ Discord returned an error while creating the ticket.", ephemeral=True)
 
 async def make_ticket_transcript(channel, reason):
     log_channel = get_config_channel(channel.guild, "mod_log_channel_id")
