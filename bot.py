@@ -263,16 +263,37 @@ def process_proof(image_data: bytes):
 # HELPERS
 # =========================================================
 
+def get_staff_role_ids():
+    """Return unique configured staff role IDs, including the legacy single-role setting."""
+    raw_ids = config.get("staff_role_ids") or []
+    if not isinstance(raw_ids, list):
+        raw_ids = [raw_ids]
+    legacy_id = config.get("staff_role_id")
+    if legacy_id:
+        raw_ids.append(legacy_id)
+
+    role_ids = []
+    for raw_id in raw_ids:
+        try:
+            role_id = int(raw_id)
+        except (TypeError, ValueError):
+            continue
+        if role_id not in role_ids:
+            role_ids.append(role_id)
+    return role_ids
+
+
 def is_staff(interaction: discord.Interaction):
-    """Administrators, the configured staff role, or Manage Channels as fallback."""
+    """Administrators, any configured staff role, or Manage Channels as fallback."""
     user = interaction.user
     if interaction.guild is None or not isinstance(user, discord.Member):
         return False
     if user.guild_permissions.administrator:
         return True
-    staff_role_id = config.get("staff_role_id")
-    if staff_role_id:
-        return any(role.id == int(staff_role_id) for role in user.roles)
+    staff_role_ids = get_staff_role_ids()
+    if staff_role_ids:
+        member_role_ids = {role.id for role in user.roles}
+        return any(role_id in member_role_ids for role_id in staff_role_ids)
     return user.guild_permissions.manage_channels
 
 
@@ -549,13 +570,13 @@ class TicketView(discord.ui.View):
                 attach_files=True, embed_links=True,
             ),
         }
-        staff_role_id = config.get("staff_role_id")
-        staff_role = guild.get_role(int(staff_role_id)) if staff_role_id else None
-        if staff_role:
-            overwrites[staff_role] = discord.PermissionOverwrite(
-                view_channel=True, send_messages=True, read_message_history=True,
-                manage_channels=True, attach_files=True, embed_links=True,
-            )
+        for staff_role_id in get_staff_role_ids():
+            staff_role = guild.get_role(staff_role_id)
+            if staff_role:
+                overwrites[staff_role] = discord.PermissionOverwrite(
+                    view_channel=True, send_messages=True, read_message_history=True,
+                    manage_channels=True, attach_files=True, embed_links=True,
+                )
 
         await interaction.response.defer(ephemeral=True)
         try:
@@ -719,7 +740,11 @@ async def setup(
     config["panel_channel_id"] = panel_channel.id
     config["ticket_category_id"] = ticket_category.id
     if staff_role is not None:
-        config["staff_role_id"] = staff_role.id
+        role_ids = get_staff_role_ids()
+        if staff_role.id not in role_ids:
+            role_ids.append(staff_role.id)
+        config["staff_role_ids"] = role_ids
+        config["staff_role_id"] = staff_role.id  # legacy compatibility
     if vouch_channel is not None:
         config["vouch_channel_id"] = vouch_channel.id
     save_config(config)
@@ -737,6 +762,50 @@ async def setup(
     except discord.HTTPException as error:
         log.error("Setup panel error: %s", error)
         await safe_send(interaction, "❌ Configuration was saved, but I couldn't send the ticket panel. Check my permissions.", ephemeral=True)
+
+
+@bot.tree.command(name="addstaffrole", description="Add another role to the ticket staff team.")
+@app_commands.guild_only()
+@app_commands.default_permissions(administrator=True)
+@app_commands.describe(role="The role to add to the staff team")
+async def addstaffrole(interaction: discord.Interaction, role: discord.Role):
+    if not interaction.user.guild_permissions.administrator:
+        return await safe_send(interaction, "❌ You need **Administrator** permission.", ephemeral=True)
+
+    me = interaction.guild.me
+    if me is None:
+        return await safe_send(interaction, "❌ I couldn't find my server member information.", ephemeral=True)
+    if role.is_default() or role.managed or role >= me.top_role:
+        return await safe_send(interaction, "❌ I cannot use that staff role because it is managed or too high for my role.", ephemeral=True)
+
+    role_ids = get_staff_role_ids()
+    if role.id in role_ids:
+        return await safe_send(interaction, f"♡ {role.mention} is already a staff role.", ephemeral=True)
+
+    role_ids.append(role.id)
+    config["staff_role_ids"] = role_ids
+    config["staff_role_id"] = role.id  # legacy compatibility
+    save_config(config)
+    await safe_send(interaction, f"♡ Added {role.mention} to the staff team. It can access new tickets now.", ephemeral=True)
+
+
+@bot.tree.command(name="removestaffrole", description="Remove a role from the ticket staff team.")
+@app_commands.guild_only()
+@app_commands.default_permissions(administrator=True)
+@app_commands.describe(role="The staff role to remove")
+async def removestaffrole(interaction: discord.Interaction, role: discord.Role):
+    if not interaction.user.guild_permissions.administrator:
+        return await safe_send(interaction, "❌ You need **Administrator** permission.", ephemeral=True)
+
+    role_ids = get_staff_role_ids()
+    if role.id not in role_ids:
+        return await safe_send(interaction, f"❌ {role.mention} is not in the staff team.", ephemeral=True)
+
+    role_ids.remove(role.id)
+    config["staff_role_ids"] = role_ids
+    config["staff_role_id"] = role_ids[0] if role_ids else None
+    save_config(config)
+    await safe_send(interaction, f"♡ Removed {role.mention} from the staff team. Existing ticket permissions are unchanged; new tickets will use the updated staff list.", ephemeral=True)
 
 
 @bot.tree.command(name="setupstatus", description="Configure the shop status channel.")
