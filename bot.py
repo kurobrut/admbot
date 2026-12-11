@@ -2214,6 +2214,10 @@ async def honeypot_on_message(message: discord.Message):
 @bot.event
 async def on_ready():
     log.info("Logged in as %s (ID: %s)", bot.user, bot.user.id)
+    # Materialize legacy/local defaults into each guild-scoped record on first ready.
+    for guild in bot.guilds:
+        await asyncio.to_thread(save_config, get_guild_config(guild.id), guild.id)
+    log.info("Per-server configuration ready for %d joined guild(s).", len(bot.guilds))
 
 
 # =========================================================
