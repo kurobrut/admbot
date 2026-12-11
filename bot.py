@@ -1151,7 +1151,29 @@ async def status(interaction: discord.Interaction, state: app_commands.Choice[st
 
     title, description, color, channel_name = STATES[state.value]
     try:
-        await channel.send(embed=styled_embed(title, description, color))
+        # Reuse the existing status post instead of sending a new one every time.
+        # Also clean up older status posts left by previous versions of the command.
+        status_titles = {item[0] for item in STATES.values()}
+        status_messages = []
+        async for message in channel.history(limit=100):
+            if (
+                message.author.id == bot.user.id
+                and any(embed.title in status_titles for embed in message.embeds if embed.title)
+            ):
+                status_messages.append(message)
+
+        embed = styled_embed(title, description, color)
+        if status_messages:
+            primary = status_messages[0]  # history is newest-first
+            await primary.edit(embed=embed)
+            for duplicate in status_messages[1:]:
+                try:
+                    await duplicate.delete()
+                except discord.HTTPException as delete_error:
+                    log.warning("Could not remove duplicate status message %s: %s", duplicate.id, delete_error)
+        else:
+            await channel.send(embed=embed)
+
         pending_renames[channel.id] = channel_name
         await safe_send(interaction, f"♡ Shop status changed to **{state.name}**.", ephemeral=True)
     except discord.HTTPException as error:
