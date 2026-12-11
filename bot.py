@@ -1143,6 +1143,7 @@ async def status(interaction: discord.Interaction, state: app_commands.Choice[st
     missing = missing_bot_permissions(
         channel,
         ("View Channel", "view_channel"),
+        ("Read Message History", "read_message_history"),
         ("Send Messages", "send_messages"),
         ("Manage Channels", "manage_channels"),
     )
