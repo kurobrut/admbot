@@ -1,46 +1,159 @@
-# Adopt Me House Shop Bot
+# ali's adm house Discord Bot
+
+A `discord.py` bot for **ali's adm house**. It provides private support tickets, customer vouches, proof submissions, shop status and welcome/goodbye messages, plus staff moderation tools. A small Flask web server exposes health-check routes for hosting platforms.
 
 ## Features
-- `/setup` — choose the ticket panel channel, ticket category, vouch channel and optional staff role.
-- `/ticketpanel channel:#channel` — send a ticket panel anywhere.
-- `/say channel:#channel message:...` — send a styled announcement.
-- `/vouch message:...` — posts a designed customer vouch to the configured vouch channel.
-- Private ticket channels and staff-only close button.
 
-## Install
+- Private support tickets with a staff-only close flow.
+- Customer vouches through slash command `/vouch` or prefix command `!vouch`.
+- Proof-image submissions through `/proof`. The image is posted as submitted; if `watermark.png` exists beside `bot.py`, the bot applies it centered.
+- Configurable shop status and welcome/goodbye channel.
+- Staff tools for announcements, warnings, message cleanup, role assignment, timeouts, kicks, bans and channel locks.
+- `/` and `/health` HTTP endpoints for hosting health checks.
 
-```bash
-pip install -r requirements.txt
-```
+## Commands
 
-Set the bot token:
+| Command | Who can use it | Purpose |
+|---|---|---|
+| `/setup` | Server Administrator | Configure the ticket panel channel, ticket category, optional staff role and optional vouch channel. |
+| `/setupstatus` | Server Administrator | Set the shop status channel. |
+| `/setupjoins` | Server Administrator | Set the welcome/goodbye channel and optional customer role. |
+| `/setupproof` | Server Administrator | Set the proof submission channel. |
+| `/ticketpanel` | Staff | Send the support ticket panel to a channel. |
+| `/ping` | Everyone | Check bot latency. |
+| `/proof` | Everyone | Submit a proof image. |
+| `/vouch` | Everyone | Post a customer vouch. |
+| `!vouch` | Everyone | Prefix-command alternative for posting a customer vouch. |
+| `/vouchcount` | Everyone | Check the total vouch count. |
+| `/status` | Staff | Update the shop status. |
+| `/say` | Staff | Send an announcement to a selected channel. |
+| `/warn` | Staff | Warn a server member. |
+| `/clear` | Staff | Delete a selected number of recent messages (up to 100). |
+| `/giverole` | Staff | Give a role to a server member. |
+| `/mute` | Staff | Timeout a member for a specified duration (up to 28 days). |
+| `/unmute` | Staff | Remove a member's timeout. |
+| `/kick` | Staff | Kick a server member. |
+| `/ban` | Staff | Ban a user. |
+| `/unban` | Staff | Unban a user by Discord user ID. |
+| `/lockchannel` | Staff | Lock a text channel. |
+| `/unlockchannel` | Staff | Unlock a text channel. |
+
+**Staff access:** the bot accepts server Administrators, members with the configured staff role, or (when no staff role is configured) members with Manage Channels. The four `/setup*` configuration commands require Administrator.
+
+## Requirements
+
+- Python 3.10 or newer (the repository runtime is Python 3.11.9).
+- A Discord application and bot token.
+- The bot invited to your server with the `bot` and `applications.commands` OAuth2 scopes.
+
+### Discord Developer Portal
+
+Under **Bot → Privileged Gateway Intents**, enable:
+
+- **Server Members Intent**
+- **Message Content Intent**
+
+The bot requests both intents. Message Content is needed for the `!vouch` prefix command.
+
+### Bot permissions
+
+Grant only the permissions needed by the features you intend to use. The bot may need:
+
+- View Channels
+- Send Messages
+- Embed Links
+- Attach Files
+- Read Message History
+- Manage Channels
+- Manage Messages
+- Manage Roles
+- Moderate Members
+- Kick Members
+- Ban Members
+- Mention Everyone (only if your announcement/status workflow needs it)
+
+Discord role hierarchy still applies: the bot's role must be above roles it assigns or members it moderates.
+
+## Configuration
+
+The bot requires `DISCORD_TOKEN`. Other environment variables are optional.
+
+The `.env.example` file is a reference template for the supported variables. **The bot does not load `.env` files automatically**, so set variables in your shell or hosting dashboard. Do not commit `.env`, `config.json`, or a real bot token.
+
+| Variable | Required | Description |
+|---|---:|---|
+| `DISCORD_TOKEN` | Yes | Discord bot token. |
+| `DISCORD_GUILD_ID` | No | Sync slash commands to one server; omit to sync globally. |
+| `PORT` | No | HTTP health-check port; defaults to `8080`. |
+| `CONFIG_FILE` | No | Config-file path; defaults to `config.json`. |
+| `PANEL_CHANNEL_ID` | No | Ticket panel channel ID. |
+| `TICKET_CATEGORY_ID` | No | Category where ticket channels are created. |
+| `VOUCH_CHANNEL_ID` | No | Customer vouch channel ID. |
+| `STATUS_CHANNEL_ID` | No | Shop status channel ID. |
+| `WELCOME_GOODBYE_CHANNEL_ID` | No | Welcome/goodbye channel ID. |
+| `PROOF_CHANNEL_ID` | No | Proof submission channel ID. |
+| `STAFF_ROLE_ID` | No | Staff role ID. |
+| `CUSTOMER_ROLE_ID` | No | Customer role ID used by the join/role flow. |
+
+The bot creates `config.json` automatically when it is missing. That file is the local configuration store. On hosts with an ephemeral filesystem, set the channel/role ID environment variables in the host dashboard so those values persist across redeployments. Environment variables fill missing values in `config.json`; existing values in the file are retained.
+
+## Run locally
 
 ### Windows PowerShell
+
 ```powershell
-$env:DISCORD_TOKEN="YOUR_BOT_TOKEN"
+py -3.11 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+$env:DISCORD_TOKEN = "YOUR_BOT_TOKEN"
+# Optional examples:
+# $env:DISCORD_GUILD_ID = "YOUR_SERVER_ID"
+# $env:STAFF_ROLE_ID = "YOUR_STAFF_ROLE_ID"
 python bot.py
 ```
 
-Invite the bot with `bot` and `applications.commands` scopes. Give it View Channels, Send Messages, Embed Links, Manage Channels, and Read Message History.
+### Linux / macOS
 
-## First setup
-
-Run:
-
-```text
-/setup
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+export DISCORD_TOKEN="YOUR_BOT_TOKEN"
+# Optional examples:
+# export DISCORD_GUILD_ID="YOUR_SERVER_ID"
+# export STAFF_ROLE_ID="YOUR_STAFF_ROLE_ID"
+python bot.py
 ```
 
-Choose:
-- `panel_channel` → `#・open-ticket`
-- `ticket_category` → your `🎫 SUPPORT TICKETS` category
-- `vouch_channel` → `#・vouches`
-- `staff_role` → your staff role
+Set any additional environment variables the same way before starting the bot.
 
-Then members can use:
+## First-time server setup
 
-```text
-/vouch message: Amazing build! Fast and friendly service ⭐⭐⭐⭐⭐
-```
+1. Invite the bot and enable the two privileged intents in the Developer Portal.
+2. Start the bot and run `/setup` as a server Administrator. Select the ticket panel channel and ticket category; optionally select the staff role and vouch channel.
+3. Run `/setupproof` to choose the proof submission channel.
+4. Run `/setupstatus` to choose the shop status channel.
+5. Run `/setupjoins` to choose the welcome/goodbye channel; optionally choose the customer role.
+6. Give the bot the channel and role permissions required by the features you enabled, and place its role above roles it needs to assign or moderate.
 
-Keep the bot token private.
+Members can then use `/proof`, `/vouch`, `!vouch` and `/vouchcount`. Staff can use `/ticketpanel` to post another ticket panel when needed.
+
+## Render deployment
+
+1. Create a **Background Worker** (or another always-running Python service) from this repository.
+2. Use `pip install -r requirements.txt` as the build command.
+3. Use `python bot.py` as the start command.
+4. Add `DISCORD_TOKEN` in the service's environment settings. Add the channel/role ID variables listed above if the host filesystem is ephemeral.
+5. Optionally set `DISCORD_GUILD_ID` for quicker command synchronization during setup. Set `PORT` only if your service requires a specific web port; the default is `8080`.
+6. If the platform supports an HTTP health check, use `/health` (which returns `OK`). The root route `/` returns the bot's online message.
+
+Keep the service running continuously so the Discord bot stays connected.
+
+## Security notes
+
+- Never share or commit your Discord bot token. If it is exposed, reset it in the Discord Developer Portal immediately.
+- Keep `.env` and `config.json` out of version control.
+- Use a private staff role and review the bot's role hierarchy and permissions regularly.
+- Do not grant Administrator to the bot unless you have a specific reason; grant the individual permissions required instead.
