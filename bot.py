@@ -663,8 +663,14 @@ async def process_ticket_reminders():
                             f"Vouches are valid for **3 hours**.",
                             allowed_mentions=discord.AllowedMentions(users=[member]),
                         )
+                        topic_parts = (channel.topic or "")[len(TICKET_TOPIC_PREFIX):].split(":")
+                        while len(topic_parts) < 3:
+                            topic_parts.append("0")
+                        topic_parts[0] = str(owner_id)
+                        topic_parts[1] = str(opened_at)
+                        topic_parts[2] = str(int(now.timestamp()))
                         await channel.edit(
-                            topic=f"{TICKET_TOPIC_PREFIX}{owner_id}:{opened_at}:{int(now.timestamp())}",
+                            topic=TICKET_TOPIC_PREFIX + ":".join(topic_parts),
                             reason="Update ticket vouch reminder timestamp",
                         )
                     except discord.HTTPException as error:
