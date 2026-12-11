@@ -990,7 +990,7 @@ async def setupmodlog(interaction: discord.Interaction, channel: discord.TextCha
         return await safe_send(interaction, format_missing(missing, "the log channel"), ephemeral=True)
     cfg = get_guild_config(interaction.guild.id)
     cfg["mod_log_channel_id"] = channel.id
-    save_config(cfg, interaction.guild.id)
+    await asyncio.to_thread(save_config, cfg, interaction.guild.id)
     await safe_send(interaction, f"✅ Mod logs will be sent to {channel.mention}.", ephemeral=True)
     await send_mod_log(interaction.guild, "Mod log configured", f"Configured by {interaction.user.mention}.", GREEN)
 
@@ -1079,7 +1079,7 @@ async def setup(
         cfg["staff_role_id"] = role_ids[0]  # legacy compatibility
     if vouch_channel is not None:
         cfg["vouch_channel_id"] = vouch_channel.id
-    save_config(cfg, guild.id)
+    await asyncio.to_thread(save_config, cfg, guild.id)
 
     embed = styled_embed(
         title="୨୧・𝘴𝘶𝘱𝘱𝘰𝘳𝘵 𝘵𝘪𝘤𝘬𝘦𝘵𝘴 ♡",
@@ -1118,7 +1118,7 @@ async def addstaffrole(interaction: discord.Interaction, role: discord.Role):
     cfg = get_guild_config(interaction.guild.id)
     cfg["staff_role_ids"] = role_ids
     cfg["staff_role_id"] = role.id  # legacy compatibility
-    save_config(cfg, interaction.guild.id)
+    await asyncio.to_thread(save_config, cfg, interaction.guild.id)
     await safe_send(interaction, f"♡ Added {role.mention} to the staff team. It can access new tickets now.", ephemeral=True)
 
 
@@ -1138,7 +1138,7 @@ async def removestaffrole(interaction: discord.Interaction, role: discord.Role):
     cfg = get_guild_config(interaction.guild.id)
     cfg["staff_role_ids"] = role_ids
     cfg["staff_role_id"] = role_ids[0] if role_ids else None
-    save_config(cfg, interaction.guild.id)
+    await asyncio.to_thread(save_config, cfg, interaction.guild.id)
     await safe_send(interaction, f"♡ Removed {role.mention} from the staff team. Existing ticket permissions are unchanged; new tickets will use the updated staff list.", ephemeral=True)
 
 
@@ -1190,7 +1190,7 @@ async def setuphoneypot(
     cfg["honeypot_bypass_role_ids"] = [role.id for role in bypass_roles]
     cfg["honeypot_kicks"] = 0
     cfg["honeypot_panel_message_id"] = None
-    save_config(cfg, interaction.guild.id)
+    await asyncio.to_thread(save_config, cfg, interaction.guild.id)
 
     embed = discord.Embed(
         title="🚫 DO NOT SEND MESSAGES IN THIS CHANNEL",
@@ -1202,7 +1202,7 @@ async def setuphoneypot(
     embed.timestamp = discord.utils.utcnow()
     panel = await channel.send(embed=embed)
     cfg["honeypot_panel_message_id"] = panel.id
-    save_config(cfg, interaction.guild.id)
+    await asyncio.to_thread(save_config, cfg, interaction.guild.id)
     await safe_send(interaction, f"♡ Honeypot panel posted in {channel.mention}.", ephemeral=True)
 
 @bot.tree.command(name="setupstatus", description="Configure the shop status channel.")
@@ -1223,7 +1223,7 @@ async def setupstatus(interaction: discord.Interaction, status_channel: discord.
 
     cfg = get_guild_config(interaction.guild.id)
     cfg["status_channel_id"] = status_channel.id
-    save_config(cfg, interaction.guild.id)
+    await asyncio.to_thread(save_config, cfg, interaction.guild.id)
     await safe_send(interaction, f"♡ Status channel set to {status_channel.mention}.", ephemeral=True)
 
 
@@ -1245,7 +1245,7 @@ async def setupjoins(
             return await safe_send(interaction, "❌ I cannot automatically give that customer role because it is managed or too high for my role.", ephemeral=True)
         cfg["customer_role_id"] = customer_role.id
     cfg["welcome_goodbye_channel_id"] = welcome_goodbye_channel.id
-    save_config(cfg, interaction.guild.id)
+    await asyncio.to_thread(save_config, cfg, interaction.guild.id)
     await safe_send(interaction, "♡ Welcome/goodbye system configured!", ephemeral=True)
 
 
@@ -1267,7 +1267,7 @@ async def setupproof(interaction: discord.Interaction, proof_channel: discord.Te
 
     cfg = get_guild_config(interaction.guild.id)
     cfg["proof_channel_id"] = proof_channel.id
-    save_config(cfg, interaction.guild.id)
+    await asyncio.to_thread(save_config, cfg, interaction.guild.id)
     await safe_send(
         interaction,
         f"♡ Proof channel configured successfully!\n\n📸 Proof Channel: {proof_channel.mention}",
@@ -1520,7 +1520,7 @@ async def status(interaction: discord.Interaction, state: app_commands.Choice[st
     # Reserve the cooldown before making API calls to prevent concurrent commands.
     STATUS_LAST_CHANGED[interaction.guild_id] = now
     cfg["status_last_changed_ts"] = int(now)
-    save_config(cfg, interaction.guild.id)
+    await asyncio.to_thread(save_config, cfg, interaction.guild.id)
 
     title, description, color, channel_name = STATES[state.value]
     try:
@@ -2190,7 +2190,7 @@ async def honeypot_on_message(message: discord.Message):
     except (TypeError, ValueError):
         kicks = 1
     cfg["honeypot_kicks"] = kicks
-    save_config(cfg, guild.id)
+    await asyncio.to_thread(save_config, cfg, guild.id)
 
     try:
         panel_id = int(cfg.get("honeypot_panel_message_id") or 0)
