@@ -350,7 +350,7 @@ def load_watermark():
 
     r, g, b, _ = watermark.split()
     brightest = ImageChops.lighter(ImageChops.lighter(r, g), b)
-    watermark.putalpha(brightest.point(lambda v: 255 if v >= 35 else 0))
+    watermark.putalpha(brightest.point(lambda v: 0 if v < 25 else min(255, int(v * 1.35))))
     _watermark_cache = watermark
     return watermark.copy()
 
@@ -366,7 +366,7 @@ def process_proof(image_data: bytes):
             raise ValueError("Image has too many pixels.")
         base = ImageOps.exif_transpose(img).convert("RGBA")
 
-    target_width = max(1, int(base.width * 0.30))
+    target_width = max(1, int(base.width * 0.45))
     scale = target_width / watermark.width
     watermark = watermark.resize(
         (target_width, max(1, int(watermark.height * scale))),
