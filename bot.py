@@ -704,7 +704,11 @@ class CloseTicketView(discord.ui.View):
 @app_commands.describe(
     panel_channel="Channel for the ticket panel",
     ticket_category="Category where tickets are created",
-    staff_role="Staff role (leave empty to keep the current one)",
+    staff_role="First staff role (optional)",
+    staff_role_2="Second staff role (optional)",
+    staff_role_3="Third staff role (optional)",
+    staff_role_4="Fourth staff role (optional)",
+    staff_role_5="Fifth staff role (optional)",
     vouch_channel="Vouch channel (leave empty to keep the current one)",
 )
 async def setup(
@@ -712,6 +716,10 @@ async def setup(
     panel_channel: discord.TextChannel,
     ticket_category: discord.CategoryChannel,
     staff_role: discord.Role | None = None,
+    staff_role_2: discord.Role | None = None,
+    staff_role_3: discord.Role | None = None,
+    staff_role_4: discord.Role | None = None,
+    staff_role_5: discord.Role | None = None,
     vouch_channel: discord.TextChannel | None = None,
 ):
     guild = interaction.guild
@@ -734,17 +742,24 @@ async def setup(
     if not perms.view_channel or not perms.manage_channels:
         return await safe_send(interaction, "❌ I need **View Channel** and **Manage Channels** for the ticket category.", ephemeral=True)
 
-    if staff_role and (staff_role.is_default() or staff_role.managed or staff_role >= me.top_role):
-        return await safe_send(interaction, "❌ I cannot use that staff role because it is managed or too high for my role.", ephemeral=True)
+    selected_staff_roles = [
+        role for role in (staff_role, staff_role_2, staff_role_3, staff_role_4, staff_role_5)
+        if role is not None
+    ]
+    for role in selected_staff_roles:
+        if role.is_default() or role.managed or role >= me.top_role:
+            return await safe_send(
+                interaction,
+                f"❌ I cannot use {role.mention} because it is managed or too high for my role.",
+                ephemeral=True,
+            )
 
     config["panel_channel_id"] = panel_channel.id
     config["ticket_category_id"] = ticket_category.id
-    if staff_role is not None:
-        role_ids = get_staff_role_ids()
-        if staff_role.id not in role_ids:
-            role_ids.append(staff_role.id)
+    if selected_staff_roles:
+        role_ids = list(dict.fromkeys(role.id for role in selected_staff_roles))
         config["staff_role_ids"] = role_ids
-        config["staff_role_id"] = staff_role.id  # legacy compatibility
+        config["staff_role_id"] = role_ids[0]  # legacy compatibility
     if vouch_channel is not None:
         config["vouch_channel_id"] = vouch_channel.id
     save_config(config)
