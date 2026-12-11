@@ -269,6 +269,7 @@ class AliBot(commands.Bot):
         self.rename_task = asyncio.create_task(process_channel_renames())
         self.ticket_reminder_task = asyncio.create_task(process_ticket_reminders())
         self.ticket_inactivity_task = asyncio.create_task(process_ticket_inactivity())
+        self.raid_alert_task = asyncio.create_task(process_raid_alerts())
 
         guild_id = os.getenv("DISCORD_GUILD_ID")
         try:
@@ -299,6 +300,9 @@ class AliBot(commands.Bot):
         inactivity_task = getattr(self, "ticket_inactivity_task", None)
         if inactivity_task:
             inactivity_task.cancel()
+        raid_task = getattr(self, 'raid_alert_task', None)
+        if raid_task:
+            raid_task.cancel()
         await super().close()
 
 
@@ -2069,6 +2073,241 @@ async def unlockchannel(
     reason: str = "No reason provided",
 ):
     await set_channel_lock(interaction, channel, False, reason)
+
+
+
+# ===== Orders, staff metrics, appeals and safety controls =====
+def feature_db_connect():
+    url = os.getenv("DATABASE_URL")
+    if not url:
+        raise RuntimeError("DATABASE_URL is not configured.")
+    conn = psycopg.connect(url, connect_timeout=10)
+    conn.execute("""CREATE TABLE IF NOT EXISTS shop_orders (
+        id BIGSERIAL PRIMARY KEY, guild_id BIGINT NOT NULL, customer_id BIGINT NOT NULL,
+        created_by BIGINT NOT NULL, description TEXT NOT NULL, amount NUMERIC(12,2),
+        status TEXT NOT NULL DEFAULT 'pending', created_at TIMESTAMPTZ DEFAULT NOW(),
+        updated_at TIMESTAMPTZ DEFAULT NOW())""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS staff_activity (
+        id BIGSERIAL PRIMARY KEY, guild_id BIGINT NOT NULL, staff_id BIGINT NOT NULL,
+        action TEXT NOT NULL, created_at TIMESTAMPTZ DEFAULT NOW())""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS moderation_appeals (
+        id BIGSERIAL PRIMARY KEY, guild_id BIGINT NOT NULL, user_id BIGINT NOT NULL,
+        case_reference TEXT NOT NULL, details TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
+        reviewed_by BIGINT, review_note TEXT, created_at TIMESTAMPTZ DEFAULT NOW(),
+        reviewed_at TIMESTAMPTZ)""")
+    return conn
+
+
+def record_staff_activity(guild_id, staff_id, action):
+    try:
+        with feature_db_connect() as conn:
+            conn.execute("INSERT INTO staff_activity (guild_id,staff_id,action) VALUES (%s,%s,%s)",
+                         (int(guild_id), int(staff_id), str(action)[:80]))
+    except Exception:
+        log.exception("Could not record staff activity.")
+
+
+@bot.tree.command(name="createorder", description="Create and track a customer order.")
+@app_commands.guild_only()
+async def createorder(interaction: discord.Interaction, customer: discord.Member, description: str, amount: app_commands.Range[float, 0, 100000000] | None = None):
+    if not is_staff(interaction):
+        return await safe_send(interaction, "❌ Only staff can create orders.", ephemeral=True)
+    description = description.strip()
+    if not description or len(description) > 800:
+        return await safe_send(interaction, "❌ Order description must be 1–800 characters.", ephemeral=True)
+    await interaction.response.defer(ephemeral=True)
+    try:
+        with feature_db_connect() as conn:
+            order_id = conn.execute("INSERT INTO shop_orders (guild_id,customer_id,created_by,description,amount) VALUES (%s,%s,%s,%s,%s) RETURNING id",
+                (interaction.guild.id, customer.id, interaction.user.id, description, amount)).fetchone()[0]
+        await asyncio.to_thread(record_staff_activity, interaction.guild.id, interaction.user.id, "order_created")
+        try:
+            await customer.send(embed=styled_embed(f"🧾 Order #{order_id} created",
+                f"**Details:** {esc(description)}\n**Amount:** {f'₱{amount:,.2f}' if amount is not None else 'Not set'}\n**Status:** PENDING"))
+        except discord.HTTPException:
+            pass
+        await send_mod_log(interaction.guild, "Order created", f"Order #{order_id} for {customer.mention}, created by {interaction.user.mention}.", GREEN)
+        await interaction.followup.send(f"✅ Created order **#{order_id}** for {customer.mention}.", ephemeral=True)
+    except Exception as error:
+        log.exception("Order creation failed.")
+        await interaction.followup.send(f"❌ Could not create order ({type(error).__name__}).", ephemeral=True)
+
+
+@bot.tree.command(name="orderstatus", description="Update an order status.")
+@app_commands.guild_only()
+async def orderstatus(interaction: discord.Interaction, order_id: app_commands.Range[int, 1, 2147483647], status: str):
+    if not is_staff(interaction):
+        return await safe_send(interaction, "❌ Only staff can update orders.", ephemeral=True)
+    status = status.strip().lower()
+    if status not in {"pending", "processing", "completed", "cancelled"}:
+        return await safe_send(interaction, "❌ Use pending, processing, completed, or cancelled.", ephemeral=True)
+    try:
+        with feature_db_connect() as conn:
+            row = conn.execute("UPDATE shop_orders SET status=%s,updated_at=NOW() WHERE id=%s AND guild_id=%s RETURNING customer_id,description",
+                               (status, order_id, interaction.guild.id)).fetchone()
+        if not row:
+            return await safe_send(interaction, f"❌ Order #{order_id} not found.", ephemeral=True)
+        customer_id, description = row
+        await asyncio.to_thread(record_staff_activity, interaction.guild.id, interaction.user.id, "order_" + status)
+        customer = interaction.guild.get_member(customer_id)
+        if customer:
+            try:
+                await customer.send(embed=styled_embed(f"📦 Order #{order_id} updated", f"Your order is now **{status.upper()}**.\n{esc(description)}"))
+            except discord.HTTPException:
+                pass
+        await send_mod_log(interaction.guild, "Order status updated", f"Order #{order_id} → **{status.upper()}** by {interaction.user.mention}.", GREEN if status == "completed" else GRAY)
+        await safe_send(interaction, f"✅ Order **#{order_id}** is now **{status.upper()}**.", ephemeral=True)
+    except Exception as error:
+        log.exception("Order status update failed.")
+        await safe_send(interaction, f"❌ Update failed ({type(error).__name__}).", ephemeral=True)
+
+
+@bot.tree.command(name="orders", description="View recent shop orders.")
+@app_commands.guild_only()
+async def orders(interaction: discord.Interaction, status: str | None = None):
+    if not is_staff(interaction):
+        return await safe_send(interaction, "❌ Only staff can view orders.", ephemeral=True)
+    if status and status.lower() not in {"pending", "processing", "completed", "cancelled"}:
+        return await safe_send(interaction, "❌ Invalid status filter.", ephemeral=True)
+    try:
+        with feature_db_connect() as conn:
+            if status:
+                rows = conn.execute("SELECT id,customer_id,description,amount,status FROM shop_orders WHERE guild_id=%s AND status=%s ORDER BY id DESC LIMIT 15", (interaction.guild.id, status.lower())).fetchall()
+            else:
+                rows = conn.execute("SELECT id,customer_id,description,amount,status FROM shop_orders WHERE guild_id=%s ORDER BY id DESC LIMIT 15", (interaction.guild.id,)).fetchall()
+        if not rows:
+            return await safe_send(interaction, "No orders found.", ephemeral=True)
+        lines = [f"**#{oid}** · <@{cid}> · **{state.upper()}** · {f'₱{amount:,.2f}' if amount is not None else 'No amount'}\n{esc(desc[:100])}" for oid,cid,desc,amount,state in rows]
+        await safe_send(interaction, embed=styled_embed("🧾 Recent orders", "\n\n".join(lines)), ephemeral=True)
+    except Exception as error:
+        log.exception("Order list failed.")
+        await safe_send(interaction, f"❌ Could not load orders ({type(error).__name__}).", ephemeral=True)
+
+
+@bot.tree.command(name="staffstats", description="View staff activity from the last 30 days.")
+@app_commands.guild_only()
+async def staffstats(interaction: discord.Interaction, member: discord.Member | None = None):
+    if not is_staff(interaction):
+        return await safe_send(interaction, "❌ Only staff can view staff statistics.", ephemeral=True)
+    target = member or interaction.user
+    try:
+        with feature_db_connect() as conn:
+            activity = conn.execute("SELECT action,COUNT(*) FROM staff_activity WHERE guild_id=%s AND staff_id=%s AND created_at >= NOW()-INTERVAL '30 days' GROUP BY action ORDER BY COUNT(*) DESC", (interaction.guild.id, target.id)).fetchall()
+            completed = conn.execute("SELECT COUNT(*) FROM shop_orders WHERE guild_id=%s AND created_by=%s AND status='completed' AND updated_at >= NOW()-INTERVAL '30 days'", (interaction.guild.id, target.id)).fetchone()[0]
+        lines = "\n".join(f"• **{action.replace('_',' ').title()}:** {count}" for action,count in activity) or "No tracked actions yet."
+        await safe_send(interaction, embed=styled_embed(f"📊 Staff stats · {target.display_name}", f"**Completed orders created:** {completed}\n\n{lines}"), ephemeral=True)
+    except Exception as error:
+        log.exception("Staff stats failed.")
+        await safe_send(interaction, f"❌ Could not load stats ({type(error).__name__}).", ephemeral=True)
+
+
+@bot.tree.command(name="appeal", description="Submit an appeal for a moderation action.")
+@app_commands.guild_only()
+async def appeal(interaction: discord.Interaction, case_reference: str, explanation: str):
+    case_reference, explanation = case_reference.strip(), explanation.strip()
+    if not case_reference or len(case_reference)>100 or not explanation or len(explanation)>1500:
+        return await safe_send(interaction, "❌ Provide a case reference (max 100 chars) and explanation (max 1500).", ephemeral=True)
+    try:
+        with feature_db_connect() as conn:
+            appeal_id = conn.execute("INSERT INTO moderation_appeals (guild_id,user_id,case_reference,details) VALUES (%s,%s,%s,%s) RETURNING id",
+                (interaction.guild.id, interaction.user.id, case_reference, explanation)).fetchone()[0]
+        await send_mod_log(interaction.guild, "📨 New moderation appeal", f"Appeal **#{appeal_id}** from {interaction.user.mention}\n**Case:** {esc(case_reference)}\n**Explanation:** {esc(explanation)}", PINK)
+        await safe_send(interaction, f"✅ Your appeal **#{appeal_id}** was submitted to staff.", ephemeral=True)
+    except Exception as error:
+        log.exception("Appeal submission failed.")
+        await safe_send(interaction, f"❌ Appeal submission failed ({type(error).__name__}).", ephemeral=True)
+
+
+@bot.tree.command(name="reviewappeal", description="Accept or deny a moderation appeal.")
+@app_commands.guild_only()
+async def reviewappeal(interaction: discord.Interaction, appeal_id: app_commands.Range[int, 1, 2147483647], decision: str, note: str = "No additional note"):
+    if not is_staff(interaction):
+        return await safe_send(interaction, "❌ Only staff can review appeals.", ephemeral=True)
+    decision = decision.strip().lower()
+    if decision not in {"accepted", "denied"}:
+        return await safe_send(interaction, "❌ Decision must be accepted or denied.", ephemeral=True)
+    try:
+        with feature_db_connect() as conn:
+            row = conn.execute("UPDATE moderation_appeals SET status=%s,reviewed_by=%s,review_note=%s,reviewed_at=NOW() WHERE id=%s AND guild_id=%s AND status='pending' RETURNING user_id,case_reference",
+                (decision, interaction.user.id, note[:1000], appeal_id, interaction.guild.id)).fetchone()
+        if not row:
+            return await safe_send(interaction, "❌ Pending appeal not found.", ephemeral=True)
+        user_id, case_ref = row
+        target = interaction.guild.get_member(user_id)
+        if target:
+            try:
+                await target.send(embed=styled_embed(f"Appeal #{appeal_id} {decision}", f"Your appeal for **{esc(case_ref)}** was **{decision}**.\nStaff note: {esc(note[:1000])}"))
+            except discord.HTTPException:
+                pass
+        await send_mod_log(interaction.guild, "Appeal reviewed", f"Appeal #{appeal_id} **{decision}** by {interaction.user.mention}.", GREEN if decision == "accepted" else RED)
+        await safe_send(interaction, f"✅ Appeal **#{appeal_id}** marked **{decision}**.", ephemeral=True)
+    except Exception as error:
+        log.exception("Appeal review failed.")
+        await safe_send(interaction, f"❌ Appeal review failed ({type(error).__name__}).", ephemeral=True)
+
+
+raid_join_times = {}
+raid_last_alert = {}
+spam_windows = {}
+
+
+@bot.listen("on_member_join")
+async def raid_join_tracker(member: discord.Member):
+    raid_join_times.setdefault(member.guild.id, []).append(discord.utils.utcnow().timestamp())
+
+
+async def process_raid_alerts():
+    while True:
+        try:
+            now = discord.utils.utcnow().timestamp()
+            for guild in bot.guilds:
+                joins = raid_join_times.setdefault(guild.id, [])
+                joins[:] = [stamp for stamp in joins if now-stamp <= 20]
+                if len(joins) >= 8 and now-raid_last_alert.get(guild.id,0) >= 300:
+                    raid_last_alert[guild.id] = now
+                    await send_mod_log(guild, "⚠️ Possible join raid", f"Detected **{len(joins)} joins within 20 seconds**. No members were automatically removed; review the join list and Discord AutoMod.", RED)
+            await asyncio.sleep(5)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("Raid alert worker failed.")
+            await asyncio.sleep(5)
+
+
+def is_member_staff(member: discord.Member):
+    if member.guild_permissions.administrator:
+        return True
+    ids = set(get_staff_role_ids(member.guild.id))
+    if ids:
+        return any(role.id in ids for role in member.roles)
+    return member.guild_permissions.manage_channels
+
+
+@bot.listen("on_message")
+async def anti_spam_guard(message: discord.Message):
+    if message.guild is None or message.author.bot or not isinstance(message.author, discord.Member) or is_member_staff(message.author):
+        return
+    now = discord.utils.utcnow().timestamp()
+    key = (message.guild.id, message.author.id)
+    recent = spam_windows.setdefault(key, [])
+    recent[:] = [(stamp, text) for stamp,text in recent if now-stamp <= 12]
+    body = (message.content or "").strip().lower()
+    recent.append((now, body))
+    rapid = len(recent) >= 7
+    duplicate = bool(body) and sum(1 for _,old in recent if old == body) >= 3
+    if not rapid and not duplicate:
+        return
+    try:
+        await message.delete()
+    except discord.HTTPException:
+        pass
+    try:
+        await message.author.timeout(timedelta(seconds=45), reason="Automatic anti-spam protection")
+    except discord.HTTPException:
+        pass
+    await send_mod_log(message.guild, "🛡️ Anti-spam action", f"{message.author.mention} triggered spam detection in {message.channel.mention}. Message deletion and a 45-second timeout were attempted.", RED)
+    spam_windows[key] = []
+
 
 
 # =========================================================
