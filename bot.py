@@ -997,7 +997,8 @@ async def status(interaction: discord.Interaction, state: app_commands.Choice[st
     try:
         await channel.send(embed=styled_embed(title, description, color))
         pending_renames[channel.id] = channel_name
-        await safe_send(interaction, f"♡ Shop status changed to **{state.name}**.", ephemeral=True)    except discord.HTTPException as error:
+        await safe_send(interaction, f"♡ Shop status changed to **{state.name}**.", ephemeral=True)
+    except discord.HTTPException as error:
         log.error("Status HTTP error: %s", error)
         await safe_send(interaction, "❌ Discord rejected the status update.", ephemeral=True)
 
