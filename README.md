@@ -29,11 +29,11 @@ A `discord.py` bot for **ali's adm house**. It provides private support tickets,
 | `/dbstatus` | Server Administrator | Check PostgreSQL connectivity and the number of saved server configurations. |
 | `/exportconfig` | Server Administrator | Download a private JSON backup of this server's configuration. |
 | `/importconfig` | Server Administrator | Restore this server's settings from a JSON backup downloaded with `/exportconfig`. |
-| `/staffstats` | Staff | View tracked staff actions and completed orders over the last 30 days. |
+| `/staffstats` | Staff | View tracked staff actions over the last 30 days. |
 | `/appeal` | Everyone | Submit a moderation appeal privately. |
 | `/reviewappeal` | Staff | Accept or deny a pending appeal and DM the member. |
 | `/setupproof` | Server Administrator | Set the proof submission channel. |
-| `/ticketpanel` | Staff | Send the support ticket panel to a channel. Ticket openers select General Support, Custom Order, Payment, Technical Help, or Other. Staff can claim tickets; closed and inactive tickets export transcripts to the mod log. Inactive tickets close after 48 hours. |
+| `/ticketpanel` | Staff | Send the support ticket panel to a channel. Ticket openers choose between **Support** and **Houses** from a dropdown. Staff can claim tickets; closed and inactive tickets export transcripts to the mod log. Inactive tickets close after 48 hours. |
 | `/ping` | Everyone | Check bot latency. |
 | `/proof` | Everyone | Submit a proof image. |
 | `/vouch` | Everyone | Post a customer vouch. |
