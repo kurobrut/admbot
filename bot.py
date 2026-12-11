@@ -2136,8 +2136,10 @@ async def honeypot_on_message(message: discord.Message):
         return
 
     # Only remove the triggering message after the kick succeeds.
+    message_deleted = False
     try:
         await message.delete()
+        message_deleted = True
     except (discord.NotFound, discord.Forbidden, discord.HTTPException):
         log.warning("Could not delete honeypot message from %s (%s).", member, member.id)
 
@@ -2164,9 +2166,11 @@ async def honeypot_on_message(message: discord.Message):
             embed.set_footer(text="Miau Cat protection")
             embed.timestamp = discord.utils.utcnow()
             await panel.edit(embed=embed)
-        await send_mod_log(guild, "Honeypot kick", f"{member} ({member.id}) was kicked for posting in {message.channel.mention}. DM: {'sent' if dm_sent else 'blocked'}.", RED)
     except (discord.NotFound, discord.Forbidden, discord.HTTPException, TypeError, ValueError):
         log.warning("Could not update the honeypot panel counter.")
+    dm_label = "sent" if dm_sent else "blocked"
+    delete_label = "deleted" if message_deleted else "delete failed"
+    await send_mod_log(guild, "Honeypot kick", f"{member} ({member.id}) was kicked for posting in {message.channel.mention}. DM: {dm_label}. Trigger message: {delete_label}.", RED)
 
 @bot.event
 async def on_ready():
