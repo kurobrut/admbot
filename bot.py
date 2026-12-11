@@ -93,82 +93,70 @@ def env_int(name):
         return None
 
 
-def save_config(data):
-    """Save locally and, when configured, to PostgreSQL for durable hosting storage."""
-    try:
-        with open(CONFIG_FILE, "w", encoding="utf-8") as file:
-            json.dump(data, file, indent=2)
-    except OSError as error:
-        log.warning("Could not save local config: %s", error)
+guild_configs = {}
 
-    database_url = os.getenv("DATABASE_URL")
-    if database_url:
+def get_guild_config(guild_id):
+    if guild_id is None:
+        return config
+    key = int(guild_id)
+    if key not in guild_configs:
+        guild_configs[key] = dict(config)
+    return guild_configs[key]
+
+
+def save_config(data, guild_id=None):
+    if guild_id is None:
         try:
-            with psycopg.connect(database_url) as connection:
-                connection.execute(
-                    """
-                    CREATE TABLE IF NOT EXISTS bot_config (
-                        config_id INTEGER PRIMARY KEY CHECK (config_id = 1),
-                        data JSONB NOT NULL,
-                        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-                    )
-                    """
-                )
-                connection.execute(
-                    """
-                    INSERT INTO bot_config (config_id, data)
-                    VALUES (1, %s)
-                    ON CONFLICT (config_id)
-                    DO UPDATE SET data = EXCLUDED.data, updated_at = NOW()
-                    """,
-                    (Jsonb(data),),
-                )
+            with open(CONFIG_FILE, "w", encoding="utf-8") as file:
+                json.dump(data, file, indent=2)
+        except OSError as error:
+            log.warning("Could not save local config: %s", error)
+        return
+    guild_id = int(guild_id)
+    guild_configs[guild_id] = data
+    database_url = os.getenv("DATABASE_URL")
+    if not database_url:
+        log.warning("DATABASE_URL is not set; guild %s settings may not survive restart.", guild_id)
+        return
+    for attempt in range(1, 4):
+        try:
+            with psycopg.connect(database_url, connect_timeout=10) as connection:
+                connection.execute("CREATE TABLE IF NOT EXISTS bot_guild_config (guild_id BIGINT PRIMARY KEY, data JSONB NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())")
+                connection.execute("INSERT INTO bot_guild_config (guild_id,data) VALUES (%s,%s) ON CONFLICT (guild_id) DO UPDATE SET data=EXCLUDED.data, updated_at=NOW()", (guild_id, Jsonb(data)))
+            return
         except Exception:
-            log.exception("Could not save config to PostgreSQL")
+            log.exception("Could not save guild %s settings (attempt %s/3)", guild_id, attempt)
+            if attempt < 3:
+                import time
+                time.sleep(attempt * 2)
 
 
 def load_config_from_database():
-    """Restore saved server configuration before the bot starts handling commands."""
+    """Restore legacy defaults and all per-server configuration with retry."""
     database_url = os.getenv("DATABASE_URL")
     if not database_url:
-        log.warning(
-            "DATABASE_URL is not set; configuration is only stored in the local "
-            "config file and may be lost when the Render service restarts."
-        )
+        log.warning("DATABASE_URL is not set; server settings may be lost on restart.")
         return
-
-    try:
-        with psycopg.connect(database_url) as connection:
-            connection.execute(
-                """
-                CREATE TABLE IF NOT EXISTS bot_config (
-                    config_id INTEGER PRIMARY KEY CHECK (config_id = 1),
-                    data JSONB NOT NULL,
-                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-                )
-                """
-            )
-            row = connection.execute(
-                "SELECT data FROM bot_config WHERE config_id = 1"
-            ).fetchone()
-
-            if row and isinstance(row[0], dict):
-                config.clear()
-                config.update(row[0])
-                log.info("Restored bot configuration from PostgreSQL.")
-            else:
-                # First database startup: migrate whatever is currently configured.
-                connection.execute(
-                    "INSERT INTO bot_config (config_id, data) VALUES (1, %s) "
-                    "ON CONFLICT (config_id) DO NOTHING",
-                    (Jsonb(config),),
-                )
-                log.info("Initialized PostgreSQL with the current bot configuration.")
-    except Exception:
-        log.exception(
-            "Could not load configuration from PostgreSQL. "
-            "Continuing with local/environment configuration."
-        )
+    for attempt in range(1, 4):
+        try:
+            with psycopg.connect(database_url, connect_timeout=10) as connection:
+                connection.execute("CREATE TABLE IF NOT EXISTS bot_config (config_id INTEGER PRIMARY KEY CHECK (config_id=1), data JSONB NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())")
+                connection.execute("CREATE TABLE IF NOT EXISTS bot_guild_config (guild_id BIGINT PRIMARY KEY, data JSONB NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())")
+                legacy = connection.execute("SELECT data FROM bot_config WHERE config_id=1").fetchone()
+                if legacy and isinstance(legacy[0], dict):
+                    config.update(legacy[0])
+                rows = connection.execute("SELECT guild_id,data FROM bot_guild_config").fetchall()
+                guild_configs.clear()
+                for guild_id, data in rows:
+                    if isinstance(data, dict):
+                        guild_configs[int(guild_id)] = data
+            log.info("Database ready; restored %d guild configuration(s).", len(guild_configs))
+            return
+        except Exception:
+            log.exception("Database restore failed (attempt %s/3).", attempt)
+            if attempt < 3:
+                import time
+                time.sleep(attempt * 2)
 
 
 def load_config():
@@ -209,7 +197,7 @@ config = load_config()
 
 def get_config_channel(guild, key, channel_type=discord.TextChannel):
     """Return the configured channel of the given type, or None."""
-    channel_id = config.get(key)
+    channel_id = get_guild_config(guild.id).get(key)
     if not channel_id or guild is None:
         return None
     channel = guild.get_channel(int(channel_id))
@@ -347,12 +335,13 @@ def process_proof(image_data: bytes):
 # HELPERS
 # =========================================================
 
-def get_staff_role_ids():
+def get_staff_role_ids(guild_id=None):
     """Return unique configured staff role IDs, including the legacy single-role setting."""
-    raw_ids = config.get("staff_role_ids") or []
+    cfg = get_guild_config(guild_id)
+    raw_ids = cfg.get("staff_role_ids") or []
     if not isinstance(raw_ids, list):
         raw_ids = [raw_ids]
-    legacy_id = config.get("staff_role_id")
+    legacy_id = cfg.get("staff_role_id")
     if legacy_id:
         raw_ids.append(legacy_id)
 
@@ -374,7 +363,7 @@ def is_staff(interaction: discord.Interaction):
         return False
     if user.guild_permissions.administrator:
         return True
-    staff_role_ids = get_staff_role_ids()
+    staff_role_ids = get_staff_role_ids(interaction.guild.id)
     if staff_role_ids:
         member_role_ids = {role.id for role in user.roles}
         return any(role_id in member_role_ids for role_id in staff_role_ids)
@@ -525,7 +514,7 @@ async def process_channel_renames():
 async def on_member_join(member: discord.Member):
     guild = member.guild
 
-    role_id = config.get("customer_role_id")
+    role_id = get_guild_config(guild.id).get("customer_role_id")
     if role_id:
         role = guild.get_role(int(role_id))
         me = guild.me
@@ -721,7 +710,7 @@ class TicketView(discord.ui.View):
                 attach_files=True, embed_links=True,
             ),
         }
-        for staff_role_id in get_staff_role_ids():
+        for staff_role_id in get_staff_role_ids(guild.id):
             staff_role = guild.get_role(staff_role_id)
             if staff_role:
                 overwrites[staff_role] = discord.PermissionOverwrite(
@@ -906,15 +895,16 @@ async def setup(
                 ephemeral=True,
             )
 
-    config["panel_channel_id"] = panel_channel.id
-    config["ticket_category_id"] = ticket_category.id
+    cfg = get_guild_config(guild.id)
+    cfg["panel_channel_id"] = panel_channel.id
+    cfg["ticket_category_id"] = ticket_category.id
     if selected_staff_roles:
         role_ids = list(dict.fromkeys(role.id for role in selected_staff_roles))
-        config["staff_role_ids"] = role_ids
-        config["staff_role_id"] = role_ids[0]  # legacy compatibility
+        cfg["staff_role_ids"] = role_ids
+        cfg["staff_role_id"] = role_ids[0]  # legacy compatibility
     if vouch_channel is not None:
-        config["vouch_channel_id"] = vouch_channel.id
-    save_config(config)
+        cfg["vouch_channel_id"] = vouch_channel.id
+    save_config(cfg, guild.id)
 
     embed = styled_embed(
         title="୨୧・𝘴𝘶𝘱𝘱𝘰𝘳𝘵 𝘵𝘪𝘤𝘬𝘦𝘵𝘴 ♡",
@@ -945,14 +935,15 @@ async def addstaffrole(interaction: discord.Interaction, role: discord.Role):
     if role.is_default() or role.managed or role >= me.top_role:
         return await safe_send(interaction, "❌ I cannot use that staff role because it is managed or too high for my role.", ephemeral=True)
 
-    role_ids = get_staff_role_ids()
+    role_ids = get_staff_role_ids(interaction.guild.id)
     if role.id in role_ids:
         return await safe_send(interaction, f"♡ {role.mention} is already a staff role.", ephemeral=True)
 
     role_ids.append(role.id)
-    config["staff_role_ids"] = role_ids
-    config["staff_role_id"] = role.id  # legacy compatibility
-    save_config(config)
+    cfg = get_guild_config(interaction.guild.id)
+    cfg["staff_role_ids"] = role_ids
+    cfg["staff_role_id"] = role.id  # legacy compatibility
+    save_config(cfg, interaction.guild.id)
     await safe_send(interaction, f"♡ Added {role.mention} to the staff team. It can access new tickets now.", ephemeral=True)
 
 
@@ -969,9 +960,10 @@ async def removestaffrole(interaction: discord.Interaction, role: discord.Role):
         return await safe_send(interaction, f"❌ {role.mention} is not in the staff team.", ephemeral=True)
 
     role_ids.remove(role.id)
-    config["staff_role_ids"] = role_ids
-    config["staff_role_id"] = role_ids[0] if role_ids else None
-    save_config(config)
+    cfg = get_guild_config(interaction.guild.id)
+    cfg["staff_role_ids"] = role_ids
+    cfg["staff_role_id"] = role_ids[0] if role_ids else None
+    save_config(cfg, interaction.guild.id)
     await safe_send(interaction, f"♡ Removed {role.mention} from the staff team. Existing ticket permissions are unchanged; new tickets will use the updated staff list.", ephemeral=True)
 
 
@@ -1017,11 +1009,12 @@ async def setuphoneypot(
     ]
     # Deduplicate role IDs while preserving the selected order.
     bypass_roles = list({role.id: role for role in bypass_roles}.values())
-    config["honeypot_channel_id"] = channel.id
-    config["honeypot_bypass_role_ids"] = [role.id for role in bypass_roles]
-    config["honeypot_kicks"] = 0
-    config["honeypot_panel_message_id"] = None
-    save_config(config)
+    cfg = get_guild_config(interaction.guild.id)
+    cfg["honeypot_channel_id"] = channel.id
+    cfg["honeypot_bypass_role_ids"] = [role.id for role in bypass_roles]
+    cfg["honeypot_kicks"] = 0
+    cfg["honeypot_panel_message_id"] = None
+    save_config(cfg, interaction.guild.id)
 
     embed = discord.Embed(
         title="🚫 DO NOT SEND MESSAGES IN THIS CHANNEL",
@@ -1029,11 +1022,11 @@ async def setuphoneypot(
         color=RED,
     )
     embed.add_field(name="🪣 Kicks", value="**0**", inline=False)
-    embed.set_footer(text="Honeypot protection")
+    embed.set_footer(text="Miau Cat protection")
     embed.timestamp = discord.utils.utcnow()
     panel = await channel.send(embed=embed)
-    config["honeypot_panel_message_id"] = panel.id
-    save_config(config)
+    cfg["honeypot_panel_message_id"] = panel.id
+    save_config(cfg, interaction.guild.id)
     await safe_send(interaction, f"♡ Honeypot panel posted in {channel.mention}.", ephemeral=True)
 
 @bot.tree.command(name="setupstatus", description="Configure the shop status channel.")
@@ -1052,8 +1045,9 @@ async def setupstatus(interaction: discord.Interaction, status_channel: discord.
     if missing:
         return await safe_send(interaction, format_missing(missing, "that channel"), ephemeral=True)
 
-    config["status_channel_id"] = status_channel.id
-    save_config(config)
+    cfg = get_guild_config(interaction.guild.id)
+    cfg["status_channel_id"] = status_channel.id
+    save_config(cfg, interaction.guild.id)
     await safe_send(interaction, f"♡ Status channel set to {status_channel.mention}.", ephemeral=True)
 
 
@@ -1072,9 +1066,11 @@ async def setupjoins(
         me = interaction.guild.me
         if me is None or customer_role.is_default() or customer_role.managed or customer_role >= me.top_role:
             return await safe_send(interaction, "❌ I cannot automatically give that customer role because it is managed or too high for my role.", ephemeral=True)
-        config["customer_role_id"] = customer_role.id
+        cfg = get_guild_config(interaction.guild.id)
+    cfg["customer_role_id"] = customer_role.id
 
-    config["welcome_goodbye_channel_id"] = welcome_goodbye_channel.id
+    cfg = get_guild_config(interaction.guild.id)
+    cfg["welcome_goodbye_channel_id"] = welcome_goodbye_channel.id
     save_config(config)
     await safe_send(interaction, "♡ Welcome/goodbye system configured!", ephemeral=True)
 
@@ -1095,7 +1091,8 @@ async def setupproof(interaction: discord.Interaction, proof_channel: discord.Te
     if missing:
         return await safe_send(interaction, format_missing(missing, "the proof channel"), ephemeral=True)
 
-    config["proof_channel_id"] = proof_channel.id
+    cfg = get_guild_config(interaction.guild.id)
+    cfg["proof_channel_id"] = proof_channel.id
     save_config(config)
     await safe_send(
         interaction,
@@ -1282,7 +1279,8 @@ async def status(interaction: discord.Interaction, state: app_commands.Choice[st
 
     # Read the persisted channel ID first. A missing ID means setupstatus
     # has not been run (or the database record does not contain this setting).
-    raw_channel_id = config.get("status_channel_id")
+    cfg = get_guild_config(interaction.guild.id)
+    raw_channel_id = cfg.get("status_channel_id")
     if not raw_channel_id:
         return await safe_send(
             interaction,
@@ -1913,7 +1911,8 @@ async def honeypot_on_message(message: discord.Message):
         return
 
     try:
-        honeypot_channel_id = int(config.get("honeypot_channel_id") or 0)
+        cfg = get_guild_config(message.guild.id)
+        honeypot_channel_id = int(cfg.get("honeypot_channel_id") or 0)
     except (TypeError, ValueError):
         return
     if message.channel.id != honeypot_channel_id:
@@ -1932,7 +1931,7 @@ async def honeypot_on_message(message: discord.Message):
     if member.id == guild.owner_id:
         return
     try:
-        bypass_role_ids = {int(role_id) for role_id in config.get("honeypot_bypass_role_ids", [])}
+        bypass_role_ids = {int(role_id) for role_id in cfg.get("honeypot_bypass_role_ids", [])}
     except (TypeError, ValueError):
         bypass_role_ids = set()
     if any(role.id in bypass_role_ids for role in member.roles):
@@ -1982,19 +1981,19 @@ async def honeypot_on_message(message: discord.Message):
         log.info("Member %s (%s) was kicked, but Discord did not allow the honeypot DM.", member, member.id)
 
     try:
-        kicks = int(config.get("honeypot_kicks") or 0) + 1
+        kicks = int(cfg.get("honeypot_kicks") or 0) + 1
     except (TypeError, ValueError):
         kicks = 1
-    config["honeypot_kicks"] = kicks
-    save_config(config)
+    cfg["honeypot_kicks"] = kicks
+    save_config(cfg, guild.id)
 
     try:
-        panel_id = int(config.get("honeypot_panel_message_id") or 0)
+        panel_id = int(cfg.get("honeypot_panel_message_id") or 0)
         panel = await message.channel.fetch_message(panel_id) if panel_id else None
         if panel is not None:
             embed = discord.Embed(
                 title="🚫 DO NOT SEND MESSAGES IN THIS CHANNEL",
-                description="Anyone who sends a message here will be automatically kicked, except the server owner and members with the configured bypass roles.",
+                description="Anyone who sends a message here will be automatically kicked.",
                 color=RED,
             )
             bypass_ids = config.get("honeypot_bypass_role_ids", [])
