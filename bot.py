@@ -1212,9 +1212,49 @@ async def status(interaction: discord.Interaction, state: app_commands.Choice[st
     if not is_staff(interaction):
         return await safe_send(interaction, "❌ Only staff can update the status.", ephemeral=True)
 
-    channel = get_config_channel(interaction.guild, "status_channel_id")
-    if channel is None:
-        return await safe_send(interaction, "❌ Status channel isn't configured.", ephemeral=True)
+    # Read the persisted channel ID first. A missing ID means setupstatus
+    # has not been run (or the database record does not contain this setting).
+    raw_channel_id = config.get("status_channel_id")
+    if not raw_channel_id:
+        return await safe_send(
+            interaction,
+            "❌ Status channel isn't configured. An administrator must run /setupstatus and select the status channel.",
+            ephemeral=True,
+        )
+
+    # guild.get_channel() only checks the local cache. Fall back to the API so
+    # a valid channel saved in PostgreSQL is not mistaken for an unconfigured one.
+    try:
+        channel_id = int(raw_channel_id)
+        channel = interaction.guild.get_channel(channel_id)
+        if channel is None:
+            channel = await bot.fetch_channel(channel_id)
+    except (TypeError, ValueError):
+        log.error("Invalid status_channel_id in config: %r", raw_channel_id)
+        return await safe_send(
+            interaction,
+            "❌ The saved status channel ID is invalid. Please run /setupstatus again.",
+            ephemeral=True,
+        )
+    except discord.NotFound:
+        return await safe_send(
+            interaction,
+            "❌ The saved status channel no longer exists. Please run /setupstatus again.",
+            ephemeral=True,
+        )
+    except discord.Forbidden:
+        return await safe_send(
+            interaction,
+            "❌ I cannot access the saved status channel. Check my channel permissions, then run /setupstatus again.",
+            ephemeral=True,
+        )
+
+    if not isinstance(channel, discord.TextChannel) or channel.guild.id != interaction.guild_id:
+        return await safe_send(
+            interaction,
+            "❌ The saved status channel is not a text channel in this server. Please run /setupstatus again.",
+            ephemeral=True,
+        )
 
     missing = missing_bot_permissions(
         channel,
