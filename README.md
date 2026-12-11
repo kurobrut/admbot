@@ -95,7 +95,7 @@ The `.env.example` file is a reference template for the supported variables. **T
 | `STAFF_ROLE_ID` | No | Staff role ID. |
 | `CUSTOMER_ROLE_ID` | No | Customer role ID used by the join/role flow. |
 
-The bot creates `config.json` automatically when it is missing. That file is the local configuration store. On hosts with an ephemeral filesystem, set the channel/role ID environment variables in the host dashboard so those values persist across redeployments. Environment variables fill missing values in `config.json`; existing values in the file are retained.
+The bot creates `config.json` automatically when it is missing. For durable configuration on Render (whose free service filesystem is ephemeral), add a PostgreSQL database and set `DATABASE_URL` in the Render service environment. The bot creates a `bot_config` table automatically, restores its saved configuration on startup, and writes every `/setup*` change to PostgreSQL. You only need to configure `DATABASE_URL` once; after that, normal code redeployments and restarts keep your server setup. Without `DATABASE_URL`, configuration remains local and can be lost on a restart.
 
 ## Run locally
 
