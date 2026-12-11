@@ -155,6 +155,7 @@ class AliBot(commands.Bot):
         self.add_view(TicketView())
         self.add_view(CloseTicketView())
         self.rename_task = asyncio.create_task(process_channel_renames())
+        self.ticket_reminder_task = asyncio.create_task(process_ticket_reminders())
 
         guild_id = os.getenv("DISCORD_GUILD_ID")
         try:
@@ -179,6 +180,9 @@ class AliBot(commands.Bot):
         task = getattr(self, "rename_task", None)
         if task:
             task.cancel()
+        reminder_task = getattr(self, "ticket_reminder_task", None)
+        if reminder_task:
+            reminder_task.cancel()
         await super().close()
 
 
@@ -520,6 +524,74 @@ def ticket_username(user: discord.abc.User):
     return name or str(user.id)
 
 
+def ticket_owner_id(channel):
+    """Read the owner ID from legacy and reminder-enabled ticket topics."""
+    topic = channel.topic or ""
+    if not topic.startswith(TICKET_TOPIC_PREFIX):
+        return None
+    try:
+        return int(topic[len(TICKET_TOPIC_PREFIX):].split(":", 1)[0])
+    except (TypeError, ValueError):
+        return None
+
+
+async def process_ticket_reminders():
+    """Ping ticket owners every 3 hours while their vouch is missing or expired."""
+    while True:
+        try:
+            now = discord.utils.utcnow()
+            for guild in bot.guilds:
+                vouch_channel = get_config_channel(guild, "vouch_channel_id")
+                if vouch_channel is None:
+                    continue
+                for channel in guild.text_channels:
+                    owner_id = ticket_owner_id(channel)
+                    if owner_id is None:
+                        continue
+                    parts = (channel.topic or "")[len(TICKET_TOPIC_PREFIX):].split(":")
+                    try:
+                        opened_at = int(parts[1]) if len(parts) > 1 else int(channel.created_at.timestamp())
+                        last_reminder = int(parts[2]) if len(parts) > 2 else 0
+                    except (TypeError, ValueError):
+                        opened_at = int(channel.created_at.timestamp())
+                        last_reminder = 0
+                    if now.timestamp() - max(opened_at, last_reminder) < 3 * 3600:
+                        continue
+                    member = guild.get_member(owner_id)
+                    if member is None:
+                        continue
+                    cutoff = now - timedelta(hours=3)
+                    has_recent_vouch = False
+                    try:
+                        async for message in vouch_channel.history(limit=500, after=cutoff):
+                            if message.author == bot.user and member in message.mentions:
+                                has_recent_vouch = True
+                                break
+                    except (discord.Forbidden, discord.HTTPException) as error:
+                        log.warning("Could not check recent vouch for ticket %s: %s", channel.id, error)
+                        continue
+                    if has_recent_vouch:
+                        continue
+                    try:
+                        await channel.send(
+                            f"{member.mention} ♡ Just checking in! Have you left your vouch yet? "
+                            f"Please use `/vouch` in the configured vouch channel before closing your ticket. "
+                            f"Vouches are valid for **3 hours**.",
+                            allowed_mentions=discord.AllowedMentions(users=[member]),
+                        )
+                        await channel.edit(
+                            topic=f"{TICKET_TOPIC_PREFIX}{owner_id}:{opened_at}:{int(now.timestamp())}",
+                            reason="Update ticket vouch reminder timestamp",
+                        )
+                    except discord.HTTPException as error:
+                        log.warning("Could not send ticket reminder in %s: %s", channel.id, error)
+            await asyncio.sleep(300)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("Ticket reminder worker error")
+            await asyncio.sleep(300)
+
 class TicketView(discord.ui.View):
     def __init__(self):
         super().__init__(timeout=None)
@@ -552,9 +624,8 @@ class TicketView(discord.ui.View):
         if missing:
             return await safe_send(interaction, format_missing(missing, "the ticket category"), ephemeral=True)
 
-        topic = f"{TICKET_TOPIC_PREFIX}{interaction.user.id}"
         existing = discord.utils.find(
-            lambda c: c.topic == topic, guild.text_channels
+            lambda c: ticket_owner_id(c) == interaction.user.id, guild.text_channels
         )
         if existing:
             return await safe_send(interaction, f"❌ You already have an open ticket: {existing.mention}", ephemeral=True)
@@ -584,7 +655,8 @@ class TicketView(discord.ui.View):
                 name=f"ticket-{ticket_username(interaction.user)}"[:90],
                 category=category,
                 overwrites=overwrites,
-                topic=topic,
+                topic=f"{TICKET_TOPIC_PREFIX}{interaction.user.id}:"
+                      f"{int(discord.utils.utcnow().timestamp())}:0",
                 reason=f"Ticket opened by {interaction.user}",
             )
             embed = styled_embed(
@@ -643,8 +715,7 @@ class CloseTicketView(discord.ui.View):
             return await self._close(interaction, channel, f"Ticket closed by staff {interaction.user}",
                                      "🔒 Closing ticket in **3 seconds**...")
 
-        owner_topic = f"{TICKET_TOPIC_PREFIX}{interaction.user.id}"
-        if channel.topic != owner_topic:
+        if ticket_owner_id(channel) != interaction.user.id:
             return await safe_send(interaction, "❌ Only the ticket owner or staff can close this ticket.", ephemeral=True)
 
         vouch_channel = get_config_channel(guild, "vouch_channel_id")
@@ -652,8 +723,9 @@ class CloseTicketView(discord.ui.View):
             return await safe_send(interaction, "❌ The vouch channel has not been configured yet.", ephemeral=True)
 
         has_vouched = False
+        cutoff = discord.utils.utcnow() - timedelta(hours=3)
         try:
-            async for message in vouch_channel.history(limit=500, after=channel.created_at):
+            async for message in vouch_channel.history(limit=500, after=cutoff):
                 if message.author == bot.user and interaction.user in message.mentions:
                     has_vouched = True
                     break
