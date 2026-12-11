@@ -978,7 +978,20 @@ async def removestaffrole(interaction: discord.Interaction, role: discord.Role):
 @bot.tree.command(name="setuphoneypot", description="Post the honeypot warning panel.")
 @app_commands.guild_only()
 @app_commands.default_permissions(administrator=True)
-async def setuphoneypot(interaction: discord.Interaction, channel: discord.TextChannel):
+async def setuphoneypot(
+    interaction: discord.Interaction,
+    channel: discord.TextChannel,
+    bypass_role_1: discord.Role | None = None,
+    bypass_role_2: discord.Role | None = None,
+    bypass_role_3: discord.Role | None = None,
+    bypass_role_4: discord.Role | None = None,
+    bypass_role_5: discord.Role | None = None,
+    bypass_role_6: discord.Role | None = None,
+    bypass_role_7: discord.Role | None = None,
+    bypass_role_8: discord.Role | None = None,
+    bypass_role_9: discord.Role | None = None,
+    bypass_role_10: discord.Role | None = None,
+):
     if not interaction.user.guild_permissions.administrator:
         return await safe_send(interaction, "❌ You need **Administrator** permission.", ephemeral=True)
 
@@ -996,18 +1009,32 @@ async def setuphoneypot(interaction: discord.Interaction, channel: discord.TextC
     if me is None or not me.guild_permissions.kick_members:
         return await safe_send(interaction, "❌ I need the **Kick Members** server permission to run the honeypot.", ephemeral=True)
 
+    bypass_roles = [
+        role for role in (
+            bypass_role_1, bypass_role_2, bypass_role_3, bypass_role_4, bypass_role_5,
+            bypass_role_6, bypass_role_7, bypass_role_8, bypass_role_9, bypass_role_10,
+        ) if role is not None
+    ]
+    # Deduplicate role IDs while preserving the selected order.
+    bypass_roles = list({role.id: role for role in bypass_roles}.values())
     config["honeypot_channel_id"] = channel.id
+    config["honeypot_bypass_role_ids"] = [role.id for role in bypass_roles]
     config["honeypot_kicks"] = 0
     config["honeypot_panel_message_id"] = None
     save_config(config)
 
+    bypass_text = ", ".join(role.mention for role in bypass_roles) if bypass_roles else "None selected"
     embed = discord.Embed(
         title="🚫 DO NOT SEND MESSAGES IN THIS CHANNEL",
-        description="This channel is a honeypot. Anyone who sends a message here will be automatically kicked, except the server owner and co-owners.",
+        description=(
+            "Anyone who sends a message here will be automatically kicked, "
+            "except the server owner and the bypass roles listed below."
+        ),
         color=RED,
     )
+    embed.add_field(name="🛡️ Bypass roles", value=bypass_text, inline=False)
     embed.add_field(name="🪣 Kicks", value="**0**", inline=False)
-    embed.set_footer(text="Honeypot protection • Owner and co-owner exempt")
+    embed.set_footer(text="Honeypot protection • Server owner and listed roles exempt")
     embed.timestamp = discord.utils.utcnow()
     panel = await channel.send(embed=embed)
     config["honeypot_panel_message_id"] = panel.id
@@ -1906,12 +1933,14 @@ async def honeypot_on_message(message: discord.Message):
             log.warning("Could not resolve honeypot sender %s (%s).", message.author, message.author.id)
             return
 
-    # The server owner is always exempt. Also exempt members with a co-owner
-    # role, accepting common naming variants regardless of letter case.
+    # The server owner and explicitly configured bypass roles are exempt.
     if member.id == guild.owner_id:
         return
-    exempt_role_names = {"co-owner", "co owner", "coowner", "co_owner"}
-    if any(role.name.strip().casefold() in exempt_role_names for role in member.roles):
+    try:
+        bypass_role_ids = {int(role_id) for role_id in config.get("honeypot_bypass_role_ids", [])}
+    except (TypeError, ValueError):
+        bypass_role_ids = set()
+    if any(role.id in bypass_role_ids for role in member.roles):
         return
 
     me = guild.me
@@ -1967,11 +1996,14 @@ async def honeypot_on_message(message: discord.Message):
         if panel is not None:
             embed = discord.Embed(
                 title="🚫 DO NOT SEND MESSAGES IN THIS CHANNEL",
-                description="Anyone who sends a message here will be automatically kicked, except the server owner and co-owners.",
+                description="Anyone who sends a message here will be automatically kicked, except the server owner and members with the configured bypass roles.",
                 color=RED,
             )
+            bypass_ids = config.get("honeypot_bypass_role_ids", [])
+            bypass_mentions = [role.mention for role_id in bypass_ids if (role := guild.get_role(int(role_id))) is not None]
+            embed.add_field(name="🛡️ Bypass roles", value=", ".join(bypass_mentions) if bypass_mentions else "None", inline=False)
             embed.add_field(name="🪣 Kicks", value=f"**{kicks}**", inline=False)
-            embed.set_footer(text="Honeypot protection • Owner and co-owner exempt")
+            embed.set_footer(text="Honeypot protection • Server owner and listed roles exempt")
             embed.timestamp = discord.utils.utcnow()
             await panel.edit(embed=embed)
     except (discord.NotFound, discord.Forbidden, discord.HTTPException, TypeError, ValueError):
