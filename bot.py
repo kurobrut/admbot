@@ -1884,10 +1884,10 @@ async def on_app_command_error(interaction: discord.Interaction, error: app_comm
 
 @bot.listen("on_message")
 async def honeypot_on_message(message: discord.Message):
-    """Kick bot accounts that post in the configured honeypot channel."""
-    if message.guild is None or message.author.id == bot.user.id:
+    """Kick any member who posts in the honeypot, except the server owner/co-owner."""
+    if message.guild is None or message.webhook_id is not None:
         return
-    if not message.author.bot or message.webhook_id is not None:
+    if bot.user is not None and message.author.id == bot.user.id:
         return
 
     try:
@@ -1897,29 +1897,38 @@ async def honeypot_on_message(message: discord.Message):
     if message.channel.id != honeypot_channel_id:
         return
 
-    trusted_ids = config.get("honeypot_exempt_bot_ids") or []
-    try:
-        trusted_ids = {int(value) for value in trusted_ids}
-    except (TypeError, ValueError):
-        trusted_ids = set()
-    if message.author.id in trusted_ids:
-        return
-
     guild = message.guild
     member = message.author if isinstance(message.author, discord.Member) else guild.get_member(message.author.id)
-    me = guild.me
-    if member is None or me is None or not me.guild_permissions.kick_members:
+    if member is None:
+        try:
+            member = await guild.fetch_member(message.author.id)
+        except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+            log.warning("Could not resolve honeypot sender %s (%s).", message.author, message.author.id)
+            return
+
+    # The server owner is always exempt. Also exempt members with a co-owner
+    # role, accepting common naming variants regardless of letter case.
+    if member.id == guild.owner_id:
         return
-    if member.id == guild.owner_id or member.top_role >= me.top_role:
+    exempt_role_names = {"co-owner", "co owner", "coowner", "co_owner"}
+    if any(role.name.strip().casefold() in exempt_role_names for role in member.roles):
+        return
+
+    me = guild.me
+    if me is None or not me.guild_permissions.kick_members:
+        log.warning("Honeypot triggered by %s (%s), but bot lacks Kick Members.", member, member.id)
+        return
+    if member.top_role >= me.top_role:
+        log.warning("Honeypot could not kick %s (%s): role hierarchy.", member, member.id)
         return
 
     try:
-        await member.kick(reason="Honeypot: bot account sent a message in the honeypot channel.")
+        await member.kick(reason="Honeypot: member sent a message in the honeypot channel.")
     except discord.Forbidden:
-        log.warning("Could not kick honeypot bot %s (%s): permission or role hierarchy.", member, member.id)
+        log.warning("Could not kick honeypot member %s (%s): permission or role hierarchy.", member, member.id)
         return
     except discord.HTTPException:
-        log.exception("Failed to kick honeypot bot %s (%s).", member, member.id)
+        log.exception("Failed to kick honeypot member %s (%s).", member, member.id)
         return
 
     try:
@@ -1935,11 +1944,11 @@ async def honeypot_on_message(message: discord.Message):
         if panel is not None:
             embed = discord.Embed(
                 title="🚫 DO NOT SEND MESSAGES IN THIS CHANNEL",
-                description="This channel is used to catch spam bots. Any messages sent here by bot accounts will result in an automatic kick.",
+                description="Anyone who sends a message here will be automatically kicked, except the server owner and co-owners.",
                 color=RED,
             )
             embed.add_field(name="🪣 Kicks", value=f"**{kicks}**", inline=False)
-            embed.set_footer(text="Honeypot protection • Bot accounts only")
+            embed.set_footer(text="Honeypot protection • Owner and co-owner exempt")
             embed.timestamp = discord.utils.utcnow()
             await panel.edit(embed=embed)
     except (discord.NotFound, discord.Forbidden, discord.HTTPException, TypeError, ValueError):
