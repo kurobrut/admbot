@@ -15,8 +15,8 @@ jobs:
       - name: Check required secrets
         shell: bash
         env:
-          DATABASE_URL: \${{ secrets.DATABASE_URL }}
-          BACKUP_ENCRYPTION_KEY: \${{ secrets.BACKUP_ENCRYPTION_KEY }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
         run: |
           test -n "$DATABASE_URL" || { echo "Missing DATABASE_URL repository secret"; exit 1; }
           test -n "$BACKUP_ENCRYPTION_KEY" || { echo "Missing BACKUP_ENCRYPTION_KEY repository secret"; exit 1; }
@@ -29,11 +29,12 @@ jobs:
       - name: Dump and encrypt PostgreSQL
         shell: bash
         env:
-          DATABASE_URL: \${{ secrets.DATABASE_URL }}
-          BACKUP_ENCRYPTION_KEY: \${{ secrets.BACKUP_ENCRYPTION_KEY }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
         run: |
           set -euo pipefail
-          pg_dump --no-owner --no-acl "$DATABASE_URL" | gzip -9 | \
+          case "$DATABASE_URL" in postgres://*|postgresql://*) ;; *) echo "DATABASE_URL must be a PostgreSQL connection URL"; exit 1 ;; esac
+          pg_dump --no-owner --no-acl --dbname="$DATABASE_URL" | gzip -9 | \
             openssl enc -aes-256-cbc -pbkdf2 -salt \
               -pass env:BACKUP_ENCRYPTION_KEY \
               -out "postgres-backup-$(date -u +%Y%m%d-%H%M%S).sql.gz.enc"
@@ -42,7 +43,7 @@ jobs:
       - name: Upload encrypted backup
         uses: actions/upload-artifact@v4
         with:
-          name: postgres-backup-\${{ github.run_id }}
+          name: postgres-backup-${{ github.run_id }}
           path: postgres-backup-*.sql.gz.enc
           retention-days: 14
           if-no-files-found: error
