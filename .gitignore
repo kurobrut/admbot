@@ -2,3 +2,4 @@ config.json
 .env
 __pycache__/
 *.pyc
+guild_config.json
