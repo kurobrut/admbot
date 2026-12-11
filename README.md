@@ -78,7 +78,7 @@ Discord role hierarchy still applies: the bot's role must be above roles it assi
 
 The bot requires `DISCORD_TOKEN`. Other environment variables are optional.
 
-Copy `.env.example` to `.env` for local development, then fill in the values you need. Do not commit `.env`, `config.json`, or a real bot token.
+The `.env.example` file is a reference template for the supported variables. **The bot does not load `.env` files automatically**, so set variables in your shell or hosting dashboard. Do not commit `.env`, `config.json`, or a real bot token.
 
 | Variable | Required | Description |
 |---|---:|---|
@@ -95,7 +95,7 @@ Copy `.env.example` to `.env` for local development, then fill in the values you
 | `STAFF_ROLE_ID` | No | Staff role ID. |
 | `CUSTOMER_ROLE_ID` | No | Customer role ID used by the join/role flow. |
 
-The bot creates `config.json` automatically when it is missing. That file is the local configuration store. On hosts with an ephemeral filesystem, set the channel/role ID environment variables in the host dashboard so those values persist across redeployments. Environment values override the matching values in `config.json`; leave them blank if you want to configure the IDs with the Discord setup commands.
+The bot creates `config.json` automatically when it is missing. That file is the local configuration store. On hosts with an ephemeral filesystem, set the channel/role ID environment variables in the host dashboard so those values persist across redeployments. Environment variables fill missing values in `config.json`; existing values in the file are retained.
 
 ## Run locally
 
@@ -106,8 +106,10 @@ py -3.11 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
 pip install -r requirements.txt
-Copy-Item .env.example .env
-# Edit .env and set DISCORD_TOKEN before starting.
+$env:DISCORD_TOKEN = "YOUR_BOT_TOKEN"
+# Optional examples:
+# $env:DISCORD_GUILD_ID = "YOUR_SERVER_ID"
+# $env:STAFF_ROLE_ID = "YOUR_STAFF_ROLE_ID"
 python bot.py
 ```
 
@@ -118,12 +120,14 @@ python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
 pip install -r requirements.txt
-cp .env.example .env
-# Edit .env and set DISCORD_TOKEN before starting.
+export DISCORD_TOKEN="YOUR_BOT_TOKEN"
+# Optional examples:
+# export DISCORD_GUILD_ID="YOUR_SERVER_ID"
+# export STAFF_ROLE_ID="YOUR_STAFF_ROLE_ID"
 python bot.py
 ```
 
-If you prefer not to use a `.env` file, set `DISCORD_TOKEN` in your shell or hosting dashboard before running `python bot.py`.
+Set any additional environment variables the same way before starting the bot.
 
 ## First-time server setup
 
