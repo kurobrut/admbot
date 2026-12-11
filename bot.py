@@ -1951,16 +1951,10 @@ async def honeypot_on_message(message: discord.Message):
     dm_sent = False
     try:
         notice = discord.Embed(
-            title="🚫 Honeypot warning — server removal",
-            description=(
-                f"You are being removed from **{guild.name}** because you sent a message "
-                "in its honeypot channel. This channel is monitored to catch unwanted messages. "
-                "If you believe this was a mistake, contact the server staff."
-            ),
+            title="🚫 You've been kicked",
+            description=f"You have been kicked from **{guild.name}**.",
             color=RED,
         )
-        notice.set_footer(text="Automated honeypot moderation")
-        notice.timestamp = discord.utils.utcnow()
         await member.send(embed=notice)
         dm_sent = True
         log.info("Sent honeypot removal DM to %s (%s).", member, member.id)
