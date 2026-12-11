@@ -1240,7 +1240,7 @@ async def status(interaction: discord.Interaction, state: app_commands.Choice[st
     # Reserve the cooldown before making API calls to prevent concurrent commands.
     STATUS_LAST_CHANGED[interaction.guild_id] = now
 
-    title, description, color, _channel_name = STATES[state.value]
+    title, description, color, channel_name = STATES[state.value]
     try:
         # Reuse the existing status post instead of sending a new one every time.
         # Also clean up older status posts left by previous versions of the command.
@@ -1265,8 +1265,9 @@ async def status(interaction: discord.Interaction, state: app_commands.Choice[st
         else:
             await channel.send(embed=embed)
 
-        # Avoid PATCHing the channel name on every status change. Discord applies
-        # a strict channel-edit rate limit; the embed is updated in place above.
+        # Queue the channel rename so edits are serialized and spaced out.
+        # The per-server cooldown above prevents staff from rapidly changing status.
+        pending_renames[channel.id] = channel_name
         await safe_send(interaction, f"♡ Shop status changed to **{state.name}**.", ephemeral=True)
     except discord.HTTPException as error:
         log.error("Status HTTP error: %s", error)
