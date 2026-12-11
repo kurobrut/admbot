@@ -979,6 +979,37 @@ async def exportconfig(interaction: discord.Interaction):
     file = discord.File(io.BytesIO(snapshot), filename=f"guild-{interaction.guild.id}-config-backup.json")
     await interaction.response.send_message("🔐 Private configuration backup. Store this file securely.", file=file, ephemeral=True)
 
+@bot.tree.command(name="importconfig", description="Restore this server's settings from an /exportconfig JSON backup.")
+@app_commands.guild_only()
+@app_commands.default_permissions(administrator=True)
+async def importconfig(interaction: discord.Interaction, backup: discord.Attachment):
+    if not interaction.user.guild_permissions.administrator:
+        return await safe_send(interaction, "❌ Administrator permission is required.", ephemeral=True)
+    if not backup.filename.lower().endswith(".json") or backup.size > 1024 * 1024:
+        return await safe_send(interaction, "❌ Upload a JSON backup no larger than 1 MB.", ephemeral=True)
+    await interaction.response.defer(ephemeral=True)
+    try:
+        raw = await backup.read()
+        restored = json.loads(raw.decode("utf-8"))
+        if not isinstance(restored, dict) or not restored:
+            raise ValueError("The backup must contain a non-empty JSON object.")
+        if any(not isinstance(key, str) for key in restored):
+            raise ValueError("Invalid configuration keys.")
+        # Only accept the flat dictionary format produced by /exportconfig.
+        if any(isinstance(value, (dict, list)) for value in restored.values()):
+            raise ValueError("Unexpected nested configuration data.")
+        await asyncio.to_thread(save_config, restored, interaction.guild.id)
+        await interaction.followup.send(
+            f"✅ Restored **{len(restored)}** configuration entries for **{esc(interaction.guild.name)}**. "
+            "Restart the bot only if a feature does not pick up its settings immediately.",
+            ephemeral=True,
+        )
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as error:
+        await interaction.followup.send(f"❌ This backup could not be imported: {esc(str(error))}", ephemeral=True)
+    except Exception as error:
+        log.exception("Configuration import failed for guild %s.", interaction.guild.id)
+        await interaction.followup.send(f"❌ Import failed ({type(error).__name__}). Check the Render logs and database connection.", ephemeral=True)
+
 @bot.tree.command(name="setupmodlog", description="Set the moderation and ticket log channel.")
 @app_commands.guild_only()
 @app_commands.default_permissions(administrator=True)
