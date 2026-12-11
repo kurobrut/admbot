@@ -1146,14 +1146,12 @@ async def setupjoins(
     if not interaction.user.guild_permissions.administrator:
         return await safe_send(interaction, "❌ You need **Administrator** permission.", ephemeral=True)
 
+    cfg = get_guild_config(interaction.guild.id)
     if customer_role:
         me = interaction.guild.me
         if me is None or customer_role.is_default() or customer_role.managed or customer_role >= me.top_role:
             return await safe_send(interaction, "❌ I cannot automatically give that customer role because it is managed or too high for my role.", ephemeral=True)
-        cfg = get_guild_config(interaction.guild.id)
-    cfg["customer_role_id"] = customer_role.id
-
-    cfg = get_guild_config(interaction.guild.id)
+        cfg["customer_role_id"] = customer_role.id
     cfg["welcome_goodbye_channel_id"] = welcome_goodbye_channel.id
     save_config(cfg, interaction.guild.id)
     await safe_send(interaction, "♡ Welcome/goodbye system configured!", ephemeral=True)
@@ -1639,6 +1637,7 @@ async def warn(interaction: discord.Interaction, user: discord.Member, reason: s
         f"⚠️ Warned {user.mention}.\nReason: **{esc(reason)}**{suffix}",
         ephemeral=True,
     )
+    await send_mod_log(interaction.guild, "Member warned", f"Target: {user.mention} ({user.id})\nModerator: {interaction.user.mention}\nReason: {esc(reason)}", RED)
 
 
 @bot.tree.command(name="clear", description="Delete recent messages.")
@@ -1672,6 +1671,7 @@ async def clear(interaction: discord.Interaction, amount: app_commands.Range[int
     if not deleted:
         return await interaction.followup.send("❌ There were no messages I could delete.", ephemeral=True)
     await interaction.followup.send(f"🗑️ Deleted **{len(deleted)}** message(s).", ephemeral=True)
+    await send_mod_log(interaction.guild, "Messages cleared", f"Moderator: {interaction.user.mention}\nChannel: {channel.mention}\nDeleted: {len(deleted)} messages.", RED)
 
 
 @bot.tree.command(name="giverole", description="Give a role to a user.")
@@ -1697,6 +1697,7 @@ async def giverole(interaction: discord.Interaction, user: discord.Member, role:
     try:
         await user.add_roles(role, reason=f"Given by {interaction.user}")
         await safe_send(interaction, f"✅ Gave {user.mention} {role.mention}.", ephemeral=True)
+        await send_mod_log(guild, "Role added", f"Target: {user.mention}\nRole: {role.mention}\nBy: {actor.mention}", GREEN)
     except discord.Forbidden:
         await safe_send(interaction, "❌ Discord denied the role change. Check **Manage Roles** and hierarchy.", ephemeral=True)
     except discord.HTTPException as error:
@@ -1740,6 +1741,7 @@ async def mute(
 
     try:
         await user.timeout(timeout_duration, reason=reason)
+        await send_mod_log(interaction.guild, "Member timed out", f"Target: {user.mention}\nModerator: {interaction.user.mention}\nDuration: {duration}\nReason: {esc(reason)}", RED)
         await safe_send(
             interaction,
             f"🔇 Muted {user.mention} for **{duration.strip().lower()}**.\nReason: **{esc(reason)}**",
@@ -1769,6 +1771,7 @@ async def unmute(interaction: discord.Interaction, user: discord.Member):
     try:
         await user.timeout(None, reason=f"Unmuted by {interaction.user}")
         await safe_send(interaction, f"🔊 Unmuted {user.mention}.", ephemeral=True)
+        await send_mod_log(interaction.guild, "Timeout removed", f"Target: {user.mention}\nModerator: {interaction.user.mention}", GREEN)
     except discord.Forbidden:
         await safe_send(interaction, "❌ Discord denied the unmute. Check **Moderate Members** and role hierarchy.", ephemeral=True)
     except discord.HTTPException as error:
@@ -1795,6 +1798,7 @@ async def kick(interaction: discord.Interaction, user: discord.Member, reason: s
     dm_sent = await dm_removal_notice(user, guild, "kicked", "👢", reason)
     try:
         await user.kick(reason=reason)
+        await send_mod_log(guild, "Member kicked", f"Target: {user.mention} ({user.id})\nModerator: {interaction.user.mention}\nReason: {esc(reason)}", RED)
         dm_status = "📩 DM sent to the user." if dm_sent else "⚠️ I could not DM the user (their DMs may be disabled)."
         await safe_send(
             interaction,
@@ -1844,6 +1848,7 @@ async def ban(interaction: discord.Interaction, user: discord.User, reason: str 
 
     try:
         await guild.ban(user, reason=reason)
+        await send_mod_log(guild, "Member banned", f"Target: {user} ({user.id})\nModerator: {interaction.user.mention}\nReason: {esc(reason)}", RED)
         dm_status = "\n📩 DM sent to the user." if dm_sent else ""
         await safe_send(
             interaction,
@@ -1876,6 +1881,7 @@ async def unban(interaction: discord.Interaction, user_id: str):
         user = await bot.fetch_user(target_id)
         await guild.unban(user, reason=f"Unbanned by {interaction.user}")
         await safe_send(interaction, f"✅ Unbanned **{esc(str(user))}** (`{target_id}`).", ephemeral=True)
+        await send_mod_log(guild, "Member unbanned", f"Target: {esc(str(user))} ({target_id})\nModerator: {interaction.user.mention}", GREEN)
     except discord.NotFound:
         await safe_send(interaction, "❌ That user is not banned, or the user ID does not exist.", ephemeral=True)
     except discord.Forbidden:
@@ -1908,6 +1914,7 @@ async def set_channel_lock(interaction, channel, locked: bool, reason: str):
             send_messages=False if locked else None,
             reason=reason,
         )
+        await send_mod_log(guild, "Channel locked" if locked else "Channel unlocked", f"Channel: {target.mention}\nModerator: {interaction.user.mention}\nReason: {esc(reason)}", RED if locked else GREEN)
         icon, word = ("🔒", "Locked") if locked else ("🔓", "Unlocked")
         await safe_send(interaction, f"{icon} {word} {target.mention}.\nReason: **{esc(reason)}**", ephemeral=True)
     except discord.Forbidden:
