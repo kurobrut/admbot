@@ -725,7 +725,7 @@ class TicketView(discord.ui.View):
                 category=category,
                 overwrites=overwrites,
                 topic=f"{TICKET_TOPIC_PREFIX}{interaction.user.id}:"
-                      f"{int(discord.utils.utcnow().timestamp())}:0",
+                      f"{int(discord.utils.utcnow().timestamp())}:0:{int(discord.utils.utcnow().timestamp())}",
                 reason=f"Ticket opened by {interaction.user}",
             )
             embed = styled_embed(
@@ -747,6 +747,7 @@ class TicketView(discord.ui.View):
             await interaction.followup.send(
                 f"🎫 Your ticket has been created: {ticket_channel.mention}", ephemeral=True
             )
+            await send_mod_log(guild, "Ticket opened", f"{ticket_channel.mention} opened by {interaction.user.mention}.", GREEN)
         except discord.Forbidden:
             await interaction.followup.send(
                 "❌ Discord denied ticket creation. Check **Manage Channels**, **View Channel**, and role hierarchy.",
@@ -759,9 +760,44 @@ class TicketView(discord.ui.View):
             )
 
 
+async def make_ticket_transcript(channel, reason):
+    log_channel = get_config_channel(channel.guild, "mod_log_channel_id")
+    if log_channel is None:
+        return
+    try:
+        rows = [f"Ticket: #{channel.name}", f"Guild: {channel.guild.name} ({channel.guild.id})", f"Close reason: {reason}", ""]
+        async for msg in channel.history(limit=1000, oldest_first=True):
+            stamp = msg.created_at.strftime("%Y-%m-%d %H:%M:%S UTC")
+            body = (msg.content or "").replace("\\n", " ")
+            files = " ".join(item.url for item in msg.attachments)
+            rows.append(f"[{stamp}] {msg.author} ({msg.author.id}): {body} {files}".strip())
+        payload = "\\n".join(rows).encode("utf-8", errors="replace")
+        upload = discord.File(io.BytesIO(payload), filename=f"{channel.name}-transcript.txt")
+        await send_mod_log(channel.guild, "Ticket transcript", f"Transcript for **#{channel.name}**. {reason}", GRAY, upload)
+    except (discord.Forbidden, discord.HTTPException):
+        log.exception("Could not export transcript for ticket %s.", channel.id)
+
 class CloseTicketView(discord.ui.View):
     def __init__(self):
         super().__init__(timeout=None)
+
+    @discord.ui.button(label="Claim Ticket", emoji="🙋", style=discord.ButtonStyle.primary, custom_id="ali_adm_claim_ticket")
+    async def claim_ticket(self, interaction: discord.Interaction, button: discord.ui.Button):
+        channel = interaction.channel
+        if not isinstance(channel, discord.TextChannel) or not (channel.topic or "").startswith(TICKET_TOPIC_PREFIX):
+            return await safe_send(interaction, "❌ This is not an active ticket.", ephemeral=True)
+        if not is_staff(interaction):
+            return await safe_send(interaction, "❌ Only staff can claim tickets.", ephemeral=True)
+        parts = (channel.topic or "").split(":")
+        if any(part.startswith("claimed_by=") for part in parts):
+            return await safe_send(interaction, "❌ This ticket has already been claimed.", ephemeral=True)
+        parts.append("claimed_by=" + str(interaction.user.id))
+        try:
+            await channel.edit(topic=":".join(parts), reason="Ticket claimed")
+            await interaction.response.send_message(f"🙋 {interaction.user.mention} claimed this ticket.")
+            await send_mod_log(interaction.guild, "Ticket claimed", f"{channel.mention} claimed by {interaction.user.mention}.", GREEN)
+        except discord.HTTPException:
+            await safe_send(interaction, "❌ I could not claim this ticket.", ephemeral=True)
 
     @discord.ui.button(
         label="Close Ticket",
@@ -824,6 +860,7 @@ class CloseTicketView(discord.ui.View):
     async def _close(interaction, channel, reason, message):
         try:
             await interaction.response.send_message(message)
+            await make_ticket_transcript(channel, reason)
             await asyncio.sleep(3)
             await channel.delete(reason=reason)
         except discord.NotFound:
