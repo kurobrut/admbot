@@ -83,6 +83,7 @@ The `.env.example` file is a reference template for the supported variables. **T
 | Variable | Required | Description |
 |---|---:|---|
 | `DISCORD_TOKEN` | Yes | Discord bot token. |
+| `DATABASE_URL` | Recommended | PostgreSQL connection string for durable configuration storage (for example, Neon). |
 | `DISCORD_GUILD_ID` | No | Sync slash commands to one server; omit to sync globally. |
 | `PORT` | No | HTTP health-check port; defaults to `8080`. |
 | `CONFIG_FILE` | No | Config-file path; defaults to `config.json`. |
