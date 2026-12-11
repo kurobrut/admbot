@@ -906,6 +906,40 @@ async def send_mod_log(guild, title, description, color=GRAY, file=None):
         return False
 
 
+def check_database_connection():
+    database_url = os.getenv("DATABASE_URL")
+    if not database_url:
+        return False, "DATABASE_URL is not configured."
+    with psycopg.connect(database_url, connect_timeout=8) as connection:
+        count = connection.execute("SELECT COUNT(*) FROM bot_guild_config").fetchone()[0]
+    return True, f"PostgreSQL connected; {count} server configuration(s) stored."
+
+
+@bot.tree.command(name="dbstatus", description="Check PostgreSQL connection and saved server configurations.")
+@app_commands.guild_only()
+@app_commands.default_permissions(administrator=True)
+async def dbstatus(interaction: discord.Interaction):
+    if not interaction.user.guild_permissions.administrator:
+        return await safe_send(interaction, "❌ Administrator permission is required.", ephemeral=True)
+    await interaction.response.defer(ephemeral=True)
+    try:
+        ok, detail = await asyncio.to_thread(check_database_connection)
+        await interaction.followup.send(("✅ " if ok else "⚠️ ") + detail, ephemeral=True)
+    except Exception as error:
+        log.exception("Database status check failed.")
+        await interaction.followup.send(f"❌ PostgreSQL check failed: {type(error).__name__}. Check Render logs and DATABASE_URL.", ephemeral=True)
+
+
+@bot.tree.command(name="exportconfig", description="Download a private backup of this server configuration.")
+@app_commands.guild_only()
+@app_commands.default_permissions(administrator=True)
+async def exportconfig(interaction: discord.Interaction):
+    if not interaction.user.guild_permissions.administrator:
+        return await safe_send(interaction, "❌ Administrator permission is required.", ephemeral=True)
+    snapshot = json.dumps(get_guild_config(interaction.guild.id), indent=2, ensure_ascii=False).encode("utf-8")
+    file = discord.File(io.BytesIO(snapshot), filename=f"guild-{interaction.guild.id}-config-backup.json")
+    await interaction.response.send_message("🔐 Private configuration backup. Store this file securely.", file=file, ephemeral=True)
+
 @bot.tree.command(name="setupmodlog", description="Set the moderation and ticket log channel.")
 @app_commands.guild_only()
 @app_commands.default_permissions(administrator=True)
@@ -1435,7 +1469,7 @@ async def status(interaction: discord.Interaction, state: app_commands.Choice[st
     # One shared cooldown per server, so staff members cannot trigger overlapping
     # status edits by taking turns. Unauthorized users do not consume the cooldown.
     now = discord.utils.utcnow().timestamp()
-    last_changed = float(cfg.get("status_last_changed_ts") or 0)
+    last_changed = max(float(cfg.get("status_last_changed_ts") or 0), STATUS_LAST_CHANGED.get(interaction.guild_id, 0))
     remaining = STATUS_COOLDOWN_SECONDS - (now - last_changed)
     if remaining > 0:
         return await safe_send(
@@ -1445,7 +1479,7 @@ async def status(interaction: discord.Interaction, state: app_commands.Choice[st
         )
 
     # Reserve the cooldown before making API calls to prevent concurrent commands.
-    STATUS_LAST_CHANGED[interaction.guild_id] = asyncio.get_running_loop().time()
+    STATUS_LAST_CHANGED[interaction.guild_id] = now
     cfg["status_last_changed_ts"] = int(now)
     save_config(cfg, interaction.guild.id)
 
@@ -1473,6 +1507,8 @@ async def status(interaction: discord.Interaction, state: app_commands.Choice[st
                     log.warning("Could not remove duplicate status message %s: %s", duplicate.id, delete_error)
         else:
             await channel.send(embed=embed)
+
+        await send_mod_log(interaction.guild, "Shop status changed", f"Status set to **{state.name}** by {interaction.user.mention}.", color)
 
         # Queue the channel rename so edits are serialized and spaced out.
         # The per-server cooldown above prevents staff from rapidly changing status.
