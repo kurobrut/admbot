@@ -1191,6 +1191,9 @@ async def vouchcount(interaction: discord.Interaction):
 # STATUS
 # =========================================================
 
+STATUS_COOLDOWN_SECONDS = 60
+STATUS_LAST_CHANGED = {}  # guild_id -> event-loop monotonic timestamp
+
 STATES = {
     "available": ("🟢・𝘰𝘳𝘥𝘦𝘳𝘴 𝘢𝘳𝘦 𝘢𝘷𝘢𝘪𝘭𝘢𝘣𝘭𝘦", "Our shop is currently **OPEN** for new orders! ♡", GREEN, "🟢-available"),
     "busy": ("🔴・𝘰𝘳𝘥𝘦𝘳𝘴 𝘢𝘳𝘦 𝘣𝘶𝘴𝘺", "Our shop is currently **BUSY**! ♡\nOrders may take a little longer.", RED, "🔴-busy"),
@@ -1221,6 +1224,21 @@ async def status(interaction: discord.Interaction, state: app_commands.Choice[st
     )
     if missing:
         return await safe_send(interaction, format_missing(missing, "the status channel"), ephemeral=True)
+
+    # One shared cooldown per server, so staff members cannot trigger overlapping
+    # status edits by taking turns. Unauthorized users do not consume the cooldown.
+    now = asyncio.get_running_loop().time()
+    last_changed = STATUS_LAST_CHANGED.get(interaction.guild_id, 0)
+    remaining = STATUS_COOLDOWN_SECONDS - (now - last_changed)
+    if remaining > 0:
+        return await safe_send(
+            interaction,
+            f"⏳ Please wait **{remaining:.0f} seconds** before changing the shop status again.",
+            ephemeral=True,
+        )
+
+    # Reserve the cooldown before making API calls to prevent concurrent commands.
+    STATUS_LAST_CHANGED[interaction.guild_id] = now
 
     title, description, color, _channel_name = STATES[state.value]
     try:
