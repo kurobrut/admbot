@@ -1946,6 +1946,29 @@ async def honeypot_on_message(message: discord.Message):
         log.warning("Honeypot could not kick %s (%s): role hierarchy.", member, member.id)
         return
 
+    # DM before kicking so the member can still receive server-member messages
+    # when their privacy settings block DMs from people outside shared servers.
+    dm_sent = False
+    try:
+        notice = discord.Embed(
+            title="🚫 Honeypot warning — server removal",
+            description=(
+                f"You are being removed from **{guild.name}** because you sent a message "
+                "in its honeypot channel. This channel is monitored to catch unwanted messages. "
+                "If you believe this was a mistake, contact the server staff."
+            ),
+            color=RED,
+        )
+        notice.set_footer(text="Automated honeypot moderation")
+        notice.timestamp = discord.utils.utcnow()
+        await member.send(embed=notice)
+        dm_sent = True
+        log.info("Sent honeypot removal DM to %s (%s).", member, member.id)
+    except discord.Forbidden as exc:
+        log.warning("Honeypot DM blocked for %s (%s): %s", member, member.id, exc)
+    except discord.HTTPException as exc:
+        log.warning("Honeypot DM failed for %s (%s): %s", member, member.id, exc)
+
     try:
         await member.kick(reason="Honeypot: member sent a message in the honeypot channel.")
     except discord.Forbidden:
@@ -1961,22 +1984,8 @@ async def honeypot_on_message(message: discord.Message):
     except (discord.NotFound, discord.Forbidden, discord.HTTPException):
         log.warning("Could not delete honeypot message from %s (%s).", member, member.id)
 
-    # A kicked member may still receive DMs, but their privacy settings can block them.
-    try:
-        notice = discord.Embed(
-            title="🚫 You were removed from a server",
-            description=(
-                f"You were automatically kicked from **{guild.name}** because you sent a message "
-                "in its honeypot channel. This channel is monitored to catch unwanted messages. "
-                "If you believe this was a mistake, contact the server staff."
-            ),
-            color=RED,
-        )
-        notice.set_footer(text="Automated honeypot moderation")
-        notice.timestamp = discord.utils.utcnow()
-        await member.send(embed=notice)
-    except (discord.Forbidden, discord.HTTPException):
-        log.info("Could not DM kicked honeypot member %s (%s); their DMs may be closed.", member, member.id)
+    if not dm_sent:
+        log.info("Member %s (%s) was kicked, but Discord did not allow the honeypot DM.", member, member.id)
 
     try:
         kicks = int(config.get("honeypot_kicks") or 0) + 1
