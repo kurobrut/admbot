@@ -1023,18 +1023,13 @@ async def setuphoneypot(
     config["honeypot_panel_message_id"] = None
     save_config(config)
 
-    bypass_text = ", ".join(role.mention for role in bypass_roles) if bypass_roles else "None selected"
     embed = discord.Embed(
         title="🚫 DO NOT SEND MESSAGES IN THIS CHANNEL",
-        description=(
-            "Anyone who sends a message here will be automatically kicked, "
-            "except the server owner and the bypass roles listed below."
-        ),
+        description="This channel is protected. Messages sent here may result in automatic removal.",
         color=RED,
     )
-    embed.add_field(name="🛡️ Bypass roles", value=bypass_text, inline=False)
     embed.add_field(name="🪣 Kicks", value="**0**", inline=False)
-    embed.set_footer(text="Honeypot protection • Server owner and listed roles exempt")
+    embed.set_footer(text="Honeypot protection")
     embed.timestamp = discord.utils.utcnow()
     panel = await channel.send(embed=embed)
     config["honeypot_panel_message_id"] = panel.id
@@ -2001,9 +1996,8 @@ async def honeypot_on_message(message: discord.Message):
             )
             bypass_ids = config.get("honeypot_bypass_role_ids", [])
             bypass_mentions = [role.mention for role_id in bypass_ids if (role := guild.get_role(int(role_id))) is not None]
-            embed.add_field(name="🛡️ Bypass roles", value=", ".join(bypass_mentions) if bypass_mentions else "None", inline=False)
             embed.add_field(name="🪣 Kicks", value=f"**{kicks}**", inline=False)
-            embed.set_footer(text="Honeypot protection • Server owner and listed roles exempt")
+            embed.set_footer(text="Honeypot protection")
             embed.timestamp = discord.utils.utcnow()
             await panel.edit(embed=embed)
     except (discord.NotFound, discord.Forbidden, discord.HTTPException, TypeError, ValueError):
