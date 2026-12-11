@@ -94,13 +94,24 @@ def env_int(name):
 
 
 guild_configs = {}
+legacy_config_claimed = False
 
 def get_guild_config(guild_id):
+    global legacy_config_claimed
     if guild_id is None:
         return config
     key = int(guild_id)
     if key not in guild_configs:
-        guild_configs[key] = dict(config)
+        if not guild_configs and not legacy_config_claimed:
+            # Migrate the old single-server config to the first guild that uses it.
+            guild_configs[key] = dict(config)
+            legacy_config_claimed = True
+        else:
+            # New guilds must not inherit another server's channel/role IDs.
+            guild_configs[key] = {
+                name: value for name, env_name in CONFIG_ENV_KEYS.items()
+                if (value := env_int(env_name)) is not None
+            }
     return guild_configs[key]
 
 
