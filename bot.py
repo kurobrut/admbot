@@ -592,7 +592,7 @@ async def on_member_join(member: discord.Member):
             f"Welcome {member.mention}! We're so happy to have you here! ♡\n\n"
             "✦ **Getting Started**\n"
             "• Check out our products and shop listings.\n"
-            "• Open a support ticket for custom orders or questions.\n"
+            "• Open a ticket for support or questions about our houses.\n"
             "• Feel free to chat and enjoy the community! ♡"
         ),
     )
@@ -766,11 +766,8 @@ class TicketCategoryView(discord.ui.View):
         super().__init__(timeout=90)
 
     @discord.ui.select(placeholder="Choose a ticket category...", min_values=1, max_values=1, options=[
-        discord.SelectOption(label="General Support", value="General Support", emoji="💬"),
-        discord.SelectOption(label="Custom Order", value="Custom Order", emoji="🏡"),
-        discord.SelectOption(label="Payment", value="Payment", emoji="💳"),
-        discord.SelectOption(label="Technical Help", value="Technical Help", emoji="🛠️"),
-        discord.SelectOption(label="Other", value="Other", emoji="📩"),
+        discord.SelectOption(label="Support", value="Support", emoji="💬"),
+        discord.SelectOption(label="Houses", value="Houses", emoji="🏡"),
     ])
     async def choose_category(self, interaction: discord.Interaction, select: discord.ui.Select):
         await create_ticket_for_interaction(interaction, select.values[0])
@@ -913,7 +910,7 @@ class CloseTicketView(discord.ui.View):
 
         await self._close(
             interaction, channel, f"Ticket closed by customer {interaction.user}",
-            "Thank you so much for your order and for leaving a vouch! ♡\n"
+            "Thank you so much for your purchase and for leaving a vouch! ♡\n"
             "We hope to see you again at **ali's adm house**! 🌸\n\n"
             "🔒 *Closing this ticket in 3 seconds...*",
         )
@@ -1119,7 +1116,7 @@ async def setup(
     embed = styled_embed(
         title="୨୧・𝘴𝘶𝘱𝘱𝘰𝘳𝘵 𝘵𝘪𝘤𝘬𝘦𝘵𝘴 ♡",
         description=(
-            "Need help with an order?\nWant to ask about one of our houses?\n\n"
+            "Need support or have a question about one of our houses?\n\n"
             "Click **🎫 Open Ticket** below to create a private ticket with our staff! ♡"
         ),
     )
@@ -1469,8 +1466,8 @@ STATUS_COOLDOWN_SECONDS = 60
 STATUS_LAST_CHANGED = {}  # guild_id -> event-loop monotonic timestamp
 
 STATES = {
-    "available": ("🟢・𝘰𝘳𝘥𝘦𝘳𝘴 𝘢𝘳𝘦 𝘢𝘷𝘢𝘪𝘭𝘢𝘣𝘭𝘦", "Our shop is currently **OPEN** for new orders! ♡", GREEN, "🟢-available"),
-    "busy": ("🔴・𝘰𝘳𝘥𝘦𝘳𝘴 𝘢𝘳𝘦 𝘣𝘶𝘴𝘺", "Our shop is currently **BUSY**! ♡\nOrders may take a little longer.", RED, "🔴-busy"),
+    "available": ("🟢・𝘴𝘩𝘰𝘱 𝘪𝘴 𝘰𝘱𝘦𝘯", "Our shop is currently **OPEN**! ♡", GREEN, "🟢-available"),
+    "busy": ("🔴・𝘴𝘩𝘰𝘱 𝘪𝘴 𝘣𝘶𝘴𝘺", "Our shop is currently **BUSY**! Please expect a slower response. ♡", RED, "🔴-busy"),
     "closed": ("⚪・𝘰𝘳𝘥𝘦𝘳𝘴 𝘢𝘳𝘦 𝘤𝘭𝘰𝘴𝘦𝘥", "Our shop is currently **CLOSED**! ♡", GRAY, "⚪-closed"),
 }
 
@@ -2076,7 +2073,7 @@ async def unlockchannel(
 
 
 
-# ===== Orders, staff metrics, appeals and safety controls =====
+# ===== Staff metrics, appeals and safety controls =====
 def feature_db_connect():
     url = os.getenv("DATABASE_URL")
     if not url:
