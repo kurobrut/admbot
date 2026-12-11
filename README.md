@@ -93,7 +93,8 @@ The `.env.example` file is a reference template for the supported variables. **T
 | `DATABASE_URL` | Recommended | PostgreSQL connection string for durable configuration storage (for example, Render PostgreSQL). |
 | `DISCORD_GUILD_ID` | No | Sync slash commands to one server; omit to sync globally. |
 | `PORT` | No | HTTP health-check port; defaults to `8080`. |
-| `CONFIG_FILE` | No | Config-file path; defaults to `config.json`. |
+| `CONFIG_FILE` | No | Legacy/default config-file path; defaults to `config.json`. |
+| `GUILD_CONFIG_FILE` | No | Local per-server settings file; defaults to `guild_config.json`.
 | `PANEL_CHANNEL_ID` | No | Ticket panel channel ID. |
 | `TICKET_CATEGORY_ID` | No | Category where ticket channels are created. |
 | `VOUCH_CHANNEL_ID` | No | Customer vouch channel ID. |
