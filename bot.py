@@ -102,8 +102,14 @@ def get_guild_config(guild_id):
         return config
     key = int(guild_id)
     if key not in guild_configs:
-        if not guild_configs and not legacy_config_claimed:
-            # Migrate the old single-server config to the first guild that uses it.
+        legacy_guild_id = env_int("DISCORD_GUILD_ID")
+        should_migrate_legacy = (
+            not legacy_config_claimed
+            and (legacy_guild_id is None or key == legacy_guild_id)
+        )
+        if should_migrate_legacy:
+            # Migrate the old single-server config to its declared guild, or
+            # to the first guild when no DISCORD_GUILD_ID was supplied.
             guild_configs[key] = dict(config)
             legacy_config_claimed = True
         else:
