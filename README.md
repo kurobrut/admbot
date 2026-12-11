@@ -21,9 +21,13 @@ A `discord.py` bot for **ali's adm house**. It provides private support tickets,
 | `/setupstatus` | Server Administrator | Set the shop status channel. |
 | `/setupjoins` | Server Administrator | Set the welcome/goodbye channel and optional customer role. |
 | `/setupmodlog` | Server Administrator | Configure the moderation and ticket transcript log channel. |
+| `/setuphoneypot` | Server Administrator | Configure the honeypot channel and up to ten hidden bypass roles. |
+| `/testhoneypot` | Server Administrator | Check honeypot permissions without kicking anyone. |
+| `/dbstatus` | Server Administrator | Check PostgreSQL connectivity and the number of saved server configurations. |
+| `/exportconfig` | Server Administrator | Download a private JSON backup of this server's configuration. |
 | `/testhoneypot` | Server Administrator | Check honeypot permissions without kicking anyone. |
 | `/setupproof` | Server Administrator | Set the proof submission channel. |
-| `/ticketpanel` | Staff | Send the support ticket panel to a channel. |
+| `/ticketpanel` | Staff | Send the support ticket panel to a channel. Ticket openers select General Support, Custom Order, Payment, Technical Help, or Other. Staff can claim tickets; closed and inactive tickets export transcripts to the mod log. Inactive tickets close after 48 hours. |
 | `/ping` | Everyone | Check bot latency. |
 | `/proof` | Everyone | Submit a proof image. |
 | `/vouch` | Everyone | Post a customer vouch. |
@@ -100,7 +104,7 @@ The `.env.example` file is a reference template for the supported variables. **T
 | `STAFF_ROLE_ID` | No | Staff role ID. |
 | `CUSTOMER_ROLE_ID` | No | Customer role ID used by the join/role flow. |
 
-The bot creates `config.json` automatically when it is missing. For durable configuration on Render (whose free service filesystem is ephemeral), attach a Render PostgreSQL database and set its internal connection string as `DATABASE_URL` in the bot service environment. The bot creates `bot_guild_config` automatically and stores settings separately for each Discord server. It restores all server settings on startup, retries temporary database failures, and persists shop-status cooldowns. Existing single-server settings in the legacy `bot_config` record are migrated to the first server that loads them. You only need to configure `DATABASE_URL` once; after that, normal code redeployments and restarts keep your server setup. Without `DATABASE_URL`, configuration remains local and can be lost on a restart.
+The bot creates `config.json` automatically when it is missing. For durable configuration on Render (whose free service filesystem is ephemeral), attach a Render PostgreSQL database and set its internal connection string as `DATABASE_URL` in the bot service environment. The bot creates `bot_guild_config` automatically and stores settings separately for each Discord server. It restores all server settings on startup, retries temporary database failures, and persists shop-status cooldowns. Use `/dbstatus` to verify the connection and `/exportconfig` to download a per-server settings backup. The export is a manual backup; it does not replace Render PostgreSQL's own backup/retention features. Existing single-server settings in the legacy `bot_config` record are migrated to the first server that loads them. You only need to configure `DATABASE_URL` once; after that, normal code redeployments and restarts keep your server setup. Without `DATABASE_URL`, configuration remains local and can be lost on a restart.
 
 ## Run locally
 
