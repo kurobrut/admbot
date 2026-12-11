@@ -2102,6 +2102,30 @@ def record_staff_activity(guild_id, staff_id, action):
         log.exception("Could not record staff activity.")
 
 
+
+@bot.tree.command(name="staffstats", description="View staff activity from the last 30 days.")
+@app_commands.guild_only()
+async def staffstats(interaction: discord.Interaction, member: discord.Member | None = None):
+    if not is_staff(interaction):
+        return await safe_send(interaction, "❌ Only staff can view staff statistics.", ephemeral=True)
+    target = member or interaction.user
+    try:
+        with feature_db_connect() as conn:
+            activity = conn.execute(
+                "SELECT action,COUNT(*) FROM staff_activity WHERE guild_id=%s AND staff_id=%s AND created_at >= NOW()-INTERVAL '30 days' GROUP BY action ORDER BY COUNT(*) DESC",
+                (interaction.guild.id, target.id),
+            ).fetchall()
+        total = sum(count for _, count in activity)
+        details = "\n".join(f"• **{action.replace('_', ' ').title()}:** {count}" for action, count in activity) or "No tracked activity yet."
+        await safe_send(interaction, embed=styled_embed(
+            f"📊 Staff stats · {target.display_name}",
+            f"**Tracked actions (30 days):** {total}\n\n{details}",
+        ), ephemeral=True)
+    except Exception as error:
+        log.exception("Staff stats query failed.")
+        await safe_send(interaction, f"❌ Could not load staff stats ({type(error).__name__}).", ephemeral=True)
+
+
 raid_join_times = {}
 raid_last_alert = {}
 spam_windows = {}
