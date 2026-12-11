@@ -20,6 +20,8 @@ from datetime import timedelta
 from threading import Thread
 
 import discord
+import psycopg
+from psycopg.types.json import Jsonb
 from discord import app_commands
 from discord.ext import commands
 from flask import Flask
@@ -92,11 +94,81 @@ def env_int(name):
 
 
 def save_config(data):
+    """Save locally and, when configured, to PostgreSQL for durable hosting storage."""
     try:
         with open(CONFIG_FILE, "w", encoding="utf-8") as file:
             json.dump(data, file, indent=2)
     except OSError as error:
-        log.error("Could not save config: %s", error)
+        log.warning("Could not save local config: %s", error)
+
+    database_url = os.getenv("DATABASE_URL")
+    if database_url:
+        try:
+            with psycopg.connect(database_url) as connection:
+                connection.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS bot_config (
+                        config_id INTEGER PRIMARY KEY CHECK (config_id = 1),
+                        data JSONB NOT NULL,
+                        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                    )
+                    """
+                )
+                connection.execute(
+                    """
+                    INSERT INTO bot_config (config_id, data)
+                    VALUES (1, %s)
+                    ON CONFLICT (config_id)
+                    DO UPDATE SET data = EXCLUDED.data, updated_at = NOW()
+                    """,
+                    (Jsonb(data),),
+                )
+        except Exception:
+            log.exception("Could not save config to PostgreSQL")
+
+
+def load_config_from_database():
+    """Restore saved server configuration before the bot starts handling commands."""
+    database_url = os.getenv("DATABASE_URL")
+    if not database_url:
+        log.warning(
+            "DATABASE_URL is not set; configuration is only stored in the local "
+            "config file and may be lost when the Render service restarts."
+        )
+        return
+
+    try:
+        with psycopg.connect(database_url) as connection:
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS bot_config (
+                    config_id INTEGER PRIMARY KEY CHECK (config_id = 1),
+                    data JSONB NOT NULL,
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                )
+                """
+            )
+            row = connection.execute(
+                "SELECT data FROM bot_config WHERE config_id = 1"
+            ).fetchone()
+
+            if row and isinstance(row[0], dict):
+                config.clear()
+                config.update(row[0])
+                log.info("Restored bot configuration from PostgreSQL.")
+            else:
+                # First database startup: migrate whatever is currently configured.
+                connection.execute(
+                    "INSERT INTO bot_config (config_id, data) VALUES (1, %s) "
+                    "ON CONFLICT (config_id) DO NOTHING",
+                    (Jsonb(config),),
+                )
+                log.info("Initialized PostgreSQL with the current bot configuration.")
+    except Exception:
+        log.exception(
+            "Could not load configuration from PostgreSQL. "
+            "Continuing with local/environment configuration."
+        )
 
 
 def load_config():
@@ -152,6 +224,7 @@ intents.message_content = True  # only needed for the !vouch prefix command
 
 class AliBot(commands.Bot):
     async def setup_hook(self):
+        await asyncio.to_thread(load_config_from_database)
         self.add_view(TicketView())
         self.add_view(CloseTicketView())
         self.rename_task = asyncio.create_task(process_channel_renames())
