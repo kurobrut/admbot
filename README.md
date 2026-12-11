@@ -25,7 +25,6 @@ A `discord.py` bot for **ali's adm house**. It provides private support tickets,
 | `/testhoneypot` | Server Administrator | Check honeypot permissions without kicking anyone. |
 | `/dbstatus` | Server Administrator | Check PostgreSQL connectivity and the number of saved server configurations. |
 | `/exportconfig` | Server Administrator | Download a private JSON backup of this server's configuration. |
-| `/testhoneypot` | Server Administrator | Check honeypot permissions without kicking anyone. |
 | `/setupproof` | Server Administrator | Set the proof submission channel. |
 | `/ticketpanel` | Staff | Send the support ticket panel to a channel. Ticket openers select General Support, Custom Order, Payment, Technical Help, or Other. Staff can claim tickets; closed and inactive tickets export transcripts to the mod log. Inactive tickets close after 48 hours. |
 | `/ping` | Everyone | Check bot latency. |
