@@ -11,7 +11,6 @@ A `discord.py` bot for **ali's adm house**. It provides private support tickets,
 - Staff tools for announcements, warnings, message cleanup, role assignment, timeouts, kicks, bans and channel locks, with centralized moderation logs.
 - Honeypot moderation with configurable bypass roles, kick/message-delete enforcement, permission diagnostics, and a private mod-log audit trail.
 - Per-server PostgreSQL configuration with connection retries and persisted shop-status cooldowns.
-- PostgreSQL-backed order tracking (/createorder, /orders, /orderstatus) with customer status DMs.
 - Staff activity reporting (/staffstats) and moderation appeal submission/review (/appeal, /reviewappeal).
 - Anti-spam protection for rapid/duplicate messages and join-raid alerts (alerts only; no automatic mass-kicks).
 - Scheduled encrypted PostgreSQL backups through GitHub Actions (requires repository secrets).
@@ -30,9 +29,6 @@ A `discord.py` bot for **ali's adm house**. It provides private support tickets,
 | `/dbstatus` | Server Administrator | Check PostgreSQL connectivity and the number of saved server configurations. |
 | `/exportconfig` | Server Administrator | Download a private JSON backup of this server's configuration. |
 | `/importconfig` | Server Administrator | Restore this server's settings from a JSON backup downloaded with `/exportconfig`. |
-| `/createorder` | Staff | Create a customer order with optional amount and send the customer a private notification. |
-| `/orders` | Staff | View the latest 15 orders, optionally filtered by status. |
-| `/orderstatus` | Staff | Set an order to pending, processing, completed or cancelled; the customer is notified by DM. |
 | `/staffstats` | Staff | View tracked staff actions and completed orders over the last 30 days. |
 | `/appeal` | Everyone | Submit a moderation appeal privately. |
 | `/reviewappeal` | Staff | Accept or deny a pending appeal and DM the member. |
@@ -198,8 +194,6 @@ The workflow requires GitHub Actions to be enabled and the Render database to ac
 
 ### New command notes
 
-- Orders and appeals require DATABASE_URL and create their own PostgreSQL tables automatically.
-- Order statuses are pending, processing, completed, and cancelled.
 - Anti-spam deletes rapid/repeated messages and attempts a 45-second timeout. Staff are exempt.
 - Join-raid detection alerts the configured mod-log channel after at least eight joins in 20 seconds. It deliberately does not mass-kick or ban members automatically.
 - Appeal submissions are private to the submitting member; staff review results are sent by DM when the member accepts DMs.
