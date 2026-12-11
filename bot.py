@@ -156,6 +156,7 @@ def save_config(data, guild_id=None):
 
 def load_config_from_database():
     """Restore legacy defaults and all per-server configuration with retry."""
+    global legacy_config_claimed
     database_url = os.getenv("DATABASE_URL")
     if not database_url:
         log.warning("DATABASE_URL is not set; server settings may be lost on restart.")
