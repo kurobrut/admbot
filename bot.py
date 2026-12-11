@@ -787,10 +787,10 @@ async def make_ticket_transcript(channel, reason):
         rows = [f"Ticket: #{channel.name}", f"Guild: {channel.guild.name} ({channel.guild.id})", f"Close reason: {reason}", ""]
         async for msg in channel.history(limit=1000, oldest_first=True):
             stamp = msg.created_at.strftime("%Y-%m-%d %H:%M:%S UTC")
-            body = (msg.content or "").replace("\\n", " ")
+            body = (msg.content or "").replace("\n", " ")
             files = " ".join(item.url for item in msg.attachments)
             rows.append(f"[{stamp}] {msg.author} ({msg.author.id}): {body} {files}".strip())
-        payload = "\\n".join(rows).encode("utf-8", errors="replace")
+        payload = "\n".join(rows).encode("utf-8", errors="replace")
         upload = discord.File(io.BytesIO(payload), filename=f"{channel.name}-transcript.txt")
         await send_mod_log(channel.guild, "Ticket transcript", f"Transcript for **#{channel.name}**. {reason}", GRAY, upload)
     except (discord.Forbidden, discord.HTTPException):
