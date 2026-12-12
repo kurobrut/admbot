@@ -112,33 +112,49 @@ def parse_duration(value):
 def embed_for(prize, host, winners, ends, entries, ended=False, winner_ids=None):
     if ended:
         embed = discord.Embed(
-            title="🎉 GIVEAWAY ENDED",
-            description=f"**{prize}**\n\nThe giveaway has finished. Thank you to everyone who participated!",
+            title="🎊 GIVEAWAY ENDED 🎊",
+            description=f"**{prize}**",
             color=discord.Color.from_rgb(176, 151, 166),
+            timestamp=discord.utils.utcnow(),
         )
+        mentions = ", ".join(f"<@{uid}>" for uid in (winner_ids or [])) or "No eligible entries."
+        embed.add_field(name="🏆 Winners", value=mentions, inline=False)
+        embed.add_field(name="👑 Hosted by", value=f"<@{host}>", inline=False)
+        embed.add_field(name="⏰ Ended at", value=discord.utils.format_dt(discord.utils.utcnow(), style="f"), inline=False)
+        embed.set_footer(text=f"Miau Cat • {entries} participant(s)")
     else:
         embed = discord.Embed(
-            title=f"🎉 {prize}",
-            description="**COMMUNITY GIVEAWAY**\nEnter below for a chance to win! Good luck, everyone. ♡",
+            title="🎉 GIVEAWAY 🎉",
+            description=f"**{prize}**\n\nReact with the button below to enter!",
             color=discord.Color.from_rgb(255, 143, 194),
+            timestamp=ends,
         )
-
-    embed.set_author(name="Miau Cat • GIVEAWAY EVENT")
-    embed.add_field(name="👑 HOSTED BY", value=f"<@{host}>", inline=True)
-    embed.add_field(name="🏆 WINNERS", value=f"**{winners}**", inline=True)
-    embed.add_field(name="👥 ENTRIES", value=f"**{entries}**", inline=True)
-
-    if ended:
-        mentions = ", ".join(f"<@{uid}>" for uid in (winner_ids or [])) or "No eligible entries."
-        embed.add_field(name="🎊 WINNER(S)", value=mentions, inline=False)
-        embed.set_footer(text="Miau Cat • Thanks for joining!")
-    else:
+        embed.add_field(name="👑 Hosted by", value=f"<@{host}>", inline=True)
+        embed.add_field(name="🏆 Winners", value=f"**{winners}**", inline=True)
+        embed.add_field(name="👥 Entries", value=f"**{entries}**", inline=True)
         embed.add_field(
-            name="⏳ ENDS",
-            value=f"{discord.utils.format_dt(ends, style='R')}  ·  {discord.utils.format_dt(ends, style='f')}",
+            name="⏳ Ends",
+            value=f"{discord.utils.format_dt(ends, style='R')} • {discord.utils.format_dt(ends, style='f')}",
             inline=False,
         )
-        embed.set_footer(text="Click the button below to enter • One entry per member • Everyone can participate ♡")
+        embed.set_footer(text="Miau Cat • Everyone can participate • One entry per member")
+    embed.set_author(name="Miau Cat Giveaway")
+    return embed
+
+
+def winner_announcement_embed(prize, host, winners, reroll=False):
+    mentions = ", ".join(f"<@{uid}>" for uid in winners) or "No eligible entries."
+    embed = discord.Embed(
+        description=(
+            f"🎉 {mentions} won the giveaway for **{prize}**!"
+            if winners else f"The giveaway for **{prize}** ended with no eligible entries."
+        ),
+        color=discord.Color.from_rgb(255, 143, 194),
+        timestamp=discord.utils.utcnow(),
+    )
+    embed.add_field(name="• Hosted by", value=f"<@{host}>", inline=False)
+    embed.add_field(name="• Reroll Command", value="/reroll message_id:<giveaway_message_id>", inline=False)
+    embed.set_footer(text="Miau Cat • Congratulations to the winner(s)!")
     return embed
 
 
@@ -208,11 +224,10 @@ async def setup_giveaways(bot, is_staff):
         except discord.NotFound:
             log.warning("Giveaway message %s was deleted.", mid)
             return
-        if status == "drawn":
-            await channel.send(f"🎉 Congratulations {', '.join(f'<@{uid}>' for uid in winners)}! You won **{prize}**! Hosted by <@{host}>.",
-                               allowed_mentions=discord.AllowedMentions(users=True))
-        else:
-            await channel.send(f"Giveaway for **{prize}** ended with no eligible entries.")
+        await channel.send(
+            embed=winner_announcement_embed(prize, host, winners),
+            allowed_mentions=discord.AllowedMentions(users=True),
+        )
 
     @tasks.loop(seconds=15)
     async def worker():
@@ -292,8 +307,10 @@ async def setup_giveaways(bot, is_staff):
         message=await channel.fetch_message(mid)
         count=await asyncio.to_thread(entry_count,mid)
         await message.edit(embed=embed_for(row[3],row[4],row[5],row[6],count,True,winners),view=None)
-        await channel.send(f"🎉 Rerolled! New winner(s): {', '.join(f'<@{uid}>' for uid in winners)} for **{row[3]}**. Hosted by <@{row[4]}>.",
-                           allowed_mentions=discord.AllowedMentions(users=True))
+        await channel.send(
+            embed=winner_announcement_embed(row[3], row[4], winners, reroll=True),
+            allowed_mentions=discord.AllowedMentions(users=True),
+        )
         await interaction.response.send_message("Giveaway rerolled.",ephemeral=True)
 
     @bot.tree.command(name="giveawaylist", description="List active giveaways in this server.")
