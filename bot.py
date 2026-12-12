@@ -1343,6 +1343,26 @@ async def ticketpanel(interaction: discord.Interaction, channel: discord.TextCha
         await safe_send(interaction, "❌ Discord rejected the ticket panel.", ephemeral=True)
 
 
+@bot.tree.command(name="membercount", description="Show this server's member count.")
+@app_commands.guild_only()
+async def membercount(interaction: discord.Interaction):
+    guild = interaction.guild
+    total = guild.member_count
+    if total is None:
+        total = guild.approximate_member_count if hasattr(guild, "approximate_member_count") else len(guild.members)
+
+    embed = discord.Embed(
+        title="👥 Server Member Count",
+        description=f"**{guild.name}** currently has\n\n# {total:,} members",
+        color=PINK,
+    )
+    if guild.icon:
+        embed.set_thumbnail(url=guild.icon.url)
+    embed.set_footer(text="୨୧ ali's adm house • Member statistics ♡")
+    embed.timestamp = discord.utils.utcnow()
+    await safe_send(interaction, embed=embed)
+
+
 @bot.tree.command(name="ping", description="Check the bot latency.")
 async def ping(interaction: discord.Interaction):
     latency = round(bot.latency * 1000)
