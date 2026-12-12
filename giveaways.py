@@ -142,7 +142,7 @@ def embed_for(prize, host, winners, ends, entries, ended=False, winner_ids=None)
     return embed
 
 
-def winner_announcement_embed(prize, host, winners, reroll=False):
+def winner_announcement_embed(prize, host, winners, message_id, reroll=False):
     mentions = ", ".join(f"<@{uid}>" for uid in winners) or "No eligible entries."
     embed = discord.Embed(
         description=(
@@ -153,7 +153,7 @@ def winner_announcement_embed(prize, host, winners, reroll=False):
         timestamp=discord.utils.utcnow(),
     )
     embed.add_field(name="• Hosted by", value=f"<@{host}>", inline=False)
-    embed.add_field(name="• Reroll Command", value="/reroll message_id:<giveaway_message_id>", inline=False)
+    embed.add_field(name="• Reroll Command", value=f"/reroll message_id:{message_id}", inline=False)
     embed.set_footer(text="Miau Cat • Congratulations to the winner(s)!")
     return embed
 
@@ -225,7 +225,7 @@ async def setup_giveaways(bot, is_staff):
             log.warning("Giveaway message %s was deleted.", mid)
             return
         await channel.send(
-            embed=winner_announcement_embed(prize, host, winners),
+            embed=winner_announcement_embed(prize, host, winners, mid),
             allowed_mentions=discord.AllowedMentions(users=True),
         )
 
@@ -308,7 +308,7 @@ async def setup_giveaways(bot, is_staff):
         count=await asyncio.to_thread(entry_count,mid)
         await message.edit(embed=embed_for(row[3],row[4],row[5],row[6],count,True,winners),view=None)
         await channel.send(
-            embed=winner_announcement_embed(row[3], row[4], winners, reroll=True),
+            embed=winner_announcement_embed(row[3], row[4], winners, mid, reroll=True),
             allowed_mentions=discord.AllowedMentions(users=True),
         )
         await interaction.response.send_message("Giveaway rerolled.",ephemeral=True)
