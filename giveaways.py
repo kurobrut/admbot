@@ -143,11 +143,26 @@ class GiveawayView(discord.ui.View):
             return await interaction.response.send_message("I couldn't save your entry. Try again later.", ephemeral=True)
         messages = {
             "joined": f"🎉 You're entered! Current entries: **{count}**.",
-            "already": "You're already entered in this giveaway.",
+            "already": f"You're already entered in this giveaway. Current entries: **{count}**.",
             "ended": "This giveaway has already ended.",
             "missing": "I couldn't find this giveaway."
         }
         await interaction.response.send_message(messages[status], ephemeral=True)
+
+        # Keep the public giveaway embed's Entries field live after every click.
+        if status in ("joined", "already"):
+            try:
+                row = await asyncio.to_thread(get_row, interaction.message.id)
+                if row and not row[7]:
+                    latest_count = await asyncio.to_thread(entry_count, interaction.message.id)
+                    updated_embed = embed_for(
+                        row[3], row[4], row[5], row[6], latest_count
+                    )
+                    await interaction.message.edit(embed=updated_embed, view=self)
+            except discord.HTTPException:
+                log.exception("Could not refresh giveaway entry counter for %s", interaction.message.id)
+            except Exception:
+                log.exception("Could not load giveaway entry counter for %s", interaction.message.id)
 
 
 async def setup_giveaways(bot, is_staff):
