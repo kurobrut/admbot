@@ -93,8 +93,11 @@ def draw(mid, reroll=False):
                 "SELECT user_id FROM bot_giveaway_entries WHERE message_id=%s", (mid,)).fetchall()
                 if int(r[0]) not in excluded]
             winners = random.SystemRandom().sample(users, min(count, len(users)))
+            if reroll and not winners:
+                return "empty", []
+            saved_winners = list(old or []) + winners if reroll else winners
             conn.execute("UPDATE bot_giveaways SET ended=TRUE,winner_ids=%s WHERE message_id=%s",
-                         (Jsonb(winners),mid))
+                         (Jsonb(saved_winners),mid))
             return ("drawn" if winners else "empty"), winners
 
 
