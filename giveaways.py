@@ -110,18 +110,35 @@ def parse_duration(value):
 
 
 def embed_for(prize, host, winners, ends, entries, ended=False, winner_ids=None):
-    embed = discord.Embed(title="🎉 GIVEAWAY", description=f"**Prize**\n{prize}",
-                          color=discord.Color.from_rgb(255,143,194), timestamp=ends)
-    embed.add_field(name="Hosted by", value=f"<@{host}>", inline=True)
-    embed.add_field(name="Winners", value=str(winners), inline=True)
-    embed.add_field(name="Entries", value=str(entries), inline=True)
+    if ended:
+        embed = discord.Embed(
+            title="🎉 GIVEAWAY ENDED",
+            description=f"**{prize}**\n\nThe giveaway has finished. Thank you to everyone who participated!",
+            color=discord.Color.from_rgb(176, 151, 166),
+        )
+    else:
+        embed = discord.Embed(
+            title=f"🎉 {prize}",
+            description="**COMMUNITY GIVEAWAY**\nEnter below for a chance to win! Good luck, everyone. ♡",
+            color=discord.Color.from_rgb(255, 143, 194),
+        )
+
+    embed.set_author(name="Miau Cat • GIVEAWAY EVENT")
+    embed.add_field(name="👑 HOSTED BY", value=f"<@{host}>", inline=True)
+    embed.add_field(name="🏆 WINNERS", value=f"**{winners}**", inline=True)
+    embed.add_field(name="👥 ENTRIES", value=f"**{entries}**", inline=True)
+
     if ended:
         mentions = ", ".join(f"<@{uid}>" for uid in (winner_ids or [])) or "No eligible entries."
-        embed.add_field(name="Giveaway ended", value=f"Winner(s): {mentions}", inline=False)
-        embed.color = discord.Color.from_rgb(149,165,166)
+        embed.add_field(name="🎊 WINNER(S)", value=mentions, inline=False)
+        embed.set_footer(text="Miau Cat • Thanks for joining!")
     else:
-        embed.add_field(name="Ends", value=discord.utils.format_dt(ends, style="R"), inline=False)
-        embed.set_footer(text="Click Enter Giveaway to join • Everyone can participate ♡")
+        embed.add_field(
+            name="⏳ ENDS",
+            value=f"{discord.utils.format_dt(ends, style='R')}  ·  {discord.utils.format_dt(ends, style='f')}",
+            inline=False,
+        )
+        embed.set_footer(text="Click the button below to enter • One entry per member • Everyone can participate ♡")
     return embed
 
 
