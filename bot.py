@@ -266,6 +266,8 @@ class AliBot(commands.Bot):
         await asyncio.to_thread(load_config_from_database)
         self.add_view(TicketView())
         self.add_view(CloseTicketView())
+        from giveaways import setup_giveaways
+        self.giveaway_worker = await setup_giveaways(self, is_staff)
         self.rename_task = asyncio.create_task(process_channel_renames())
         self.ticket_reminder_task = asyncio.create_task(process_ticket_reminders())
         self.ticket_inactivity_task = asyncio.create_task(process_ticket_inactivity())
@@ -303,6 +305,9 @@ class AliBot(commands.Bot):
         raid_task = getattr(self, 'raid_alert_task', None)
         if raid_task:
             raid_task.cancel()
+        giveaway_worker = getattr(self, "giveaway_worker", None)
+        if giveaway_worker:
+            giveaway_worker.cancel()
         await super().close()
 
 
