@@ -109,7 +109,7 @@ def parse_duration(value):
     return timedelta(seconds=seconds) if 60 <= seconds <= 30*86400 else None
 
 
-def embed_for(prize, host, winners, ends, entries, ended=False, winner_ids=None):
+def embed_for(prize, host, winners, ends, entries, ended=False, winner_ids=None, member_count=None):
     if ended:
         embed = discord.Embed(
             title="🎊 GIVEAWAY ENDED 🎊",
@@ -121,6 +121,8 @@ def embed_for(prize, host, winners, ends, entries, ended=False, winner_ids=None)
         embed.add_field(name="🏆 Winners", value=mentions, inline=False)
         embed.add_field(name="👑 Hosted by", value=f"<@{host}>", inline=False)
         embed.add_field(name="⏰ Ended at", value=discord.utils.format_dt(discord.utils.utcnow(), style="f"), inline=False)
+        if member_count is not None:
+            embed.add_field(name="👥 Server Members", value=f"{member_count:,}", inline=True)
         embed.set_footer(text=f"Miau Cat • {entries} participant(s)")
     else:
         embed = discord.Embed(
@@ -132,6 +134,8 @@ def embed_for(prize, host, winners, ends, entries, ended=False, winner_ids=None)
         embed.add_field(name="👑 Hosted by", value=f"<@{host}>", inline=True)
         embed.add_field(name="🏆 Winners", value=f"**{winners}**", inline=True)
         embed.add_field(name="👥 Entries", value=f"**{entries}**", inline=True)
+        if member_count is not None:
+            embed.add_field(name="🏠 Server Members", value=f"**{member_count:,}**", inline=True)
         embed.add_field(
             name="⏳ Ends",
             value=f"{discord.utils.format_dt(ends, style='R')} • {discord.utils.format_dt(ends, style='f')}",
@@ -193,7 +197,8 @@ class GiveawayView(discord.ui.View):
                 if row and not row[7]:
                     latest_count = await asyncio.to_thread(entry_count, interaction.message.id)
                     updated_embed = embed_for(
-                        row[3], row[4], row[5], row[6], latest_count
+                        row[3], row[4], row[5], row[6], latest_count,
+                        member_count=interaction.guild.member_count if interaction.guild else None,
                     )
                     await interaction.message.edit(embed=updated_embed, view=self)
             except discord.HTTPException:
@@ -224,7 +229,11 @@ async def setup_giveaways(bot, is_staff):
         try:
             message = await channel.fetch_message(mid)
             count = await asyncio.to_thread(entry_count, mid)
-            await message.edit(embed=embed_for(prize,host,winner_count,ends,count,True,winners), view=None)
+            guild = bot.get_guild(gid)
+            await message.edit(embed=embed_for(
+                prize, host, winner_count, ends, count, True, winners,
+                member_count=guild.member_count if guild else None,
+            ), view=None)
         except discord.NotFound:
             log.warning("Giveaway message %s was deleted.", mid)
             return
@@ -262,7 +271,10 @@ async def setup_giveaways(bot, is_staff):
             return await interaction.response.send_message("I need View Channel, Send Messages, Embed Links, and Read Message History there.", ephemeral=True)
         ends = discord.utils.utcnow()+delta
         try:
-            message = await target.send(embed=embed_for(prize.strip(),interaction.user.id,winners,ends,0),view=view)
+            message = await target.send(embed=embed_for(
+                prize.strip(), interaction.user.id, winners, ends, 0,
+                member_count=interaction.guild.member_count,
+            ), view=view)
             await asyncio.to_thread(create_row,message.id,interaction.guild.id,target.id,prize.strip(),interaction.user.id,winners,ends)
         except Exception:
             log.exception("Could not create giveaway")
@@ -311,7 +323,10 @@ async def setup_giveaways(bot, is_staff):
         channel=bot.get_channel(row[2]) or await bot.fetch_channel(row[2])
         message=await channel.fetch_message(mid)
         count=await asyncio.to_thread(entry_count,mid)
-        await message.edit(embed=embed_for(row[3],row[4],row[5],row[6],count,True,winners),view=None)
+        await message.edit(embed=embed_for(
+            row[3], row[4], row[5], row[6], count, True, winners,
+            member_count=interaction.guild.member_count,
+        ), view=None)
         await channel.send(
             content=winner_ping_content(winners),
             embed=winner_announcement_embed(row[3], row[4], winners, mid),
