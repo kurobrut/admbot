@@ -662,7 +662,7 @@ def ticket_owner_id(channel):
 
 
 async def process_ticket_reminders():
-    """Ping ticket owners every 3 hours while their vouch is missing or expired."""
+    """Remind ticket owners until they leave a vouch for this ticket."""
     while True:
         try:
             now = discord.utils.utcnow()
@@ -686,10 +686,9 @@ async def process_ticket_reminders():
                     member = guild.get_member(owner_id)
                     if member is None:
                         continue
-                    cutoff = now - timedelta(hours=3)
                     has_recent_vouch = False
                     try:
-                        async for message in vouch_channel.history(limit=500, after=cutoff):
+                        async for message in vouch_channel.history(limit=500, after=channel.created_at):
                             if message.author == bot.user and member in message.mentions:
                                 has_recent_vouch = True
                                 break
@@ -701,8 +700,7 @@ async def process_ticket_reminders():
                     try:
                         await channel.send(
                             f"{member.mention} ♡ Just checking in! Have you left your vouch yet? "
-                            f"Please use `/vouch` in the configured vouch channel before closing your ticket. "
-                            f"Vouches are valid for **3 hours**.",
+                            f"Please leave a vouch in the configured vouch channel for this ticket before closing. ♡",
                             allowed_mentions=discord.AllowedMentions(users=[member]),
                         )
                         topic_parts = (channel.topic or "")[len(TICKET_TOPIC_PREFIX):].split(":")
@@ -892,9 +890,8 @@ class CloseTicketView(discord.ui.View):
             return await safe_send(interaction, "❌ The vouch channel has not been configured yet.", ephemeral=True)
 
         has_vouched = False
-        cutoff = discord.utils.utcnow() - timedelta(hours=3)
         try:
-            async for message in vouch_channel.history(limit=500, after=cutoff):
+            async for message in vouch_channel.history(limit=500, after=channel.created_at):
                 if message.author == bot.user and interaction.user in message.mentions:
                     has_vouched = True
                     break
