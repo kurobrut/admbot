@@ -269,7 +269,6 @@ class AliBot(commands.Bot):
         from giveaways import setup_giveaways
         self.giveaway_worker = await setup_giveaways(self, is_staff)
         self.rename_task = asyncio.create_task(process_channel_renames())
-        self.ticket_reminder_task = asyncio.create_task(process_ticket_reminders())
         self.ticket_inactivity_task = asyncio.create_task(process_ticket_inactivity())
         self.raid_alert_task = asyncio.create_task(process_raid_alerts())
 
@@ -296,9 +295,6 @@ class AliBot(commands.Bot):
         task = getattr(self, "rename_task", None)
         if task:
             task.cancel()
-        reminder_task = getattr(self, "ticket_reminder_task", None)
-        if reminder_task:
-            reminder_task.cancel()
         inactivity_task = getattr(self, "ticket_inactivity_task", None)
         if inactivity_task:
             inactivity_task.cancel()
@@ -660,67 +656,6 @@ def ticket_owner_id(channel):
     except (TypeError, ValueError):
         return None
 
-
-async def process_ticket_reminders():
-    """Remind ticket owners until they leave a vouch for this ticket."""
-    while True:
-        try:
-            now = discord.utils.utcnow()
-            for guild in bot.guilds:
-                vouch_channel = get_config_channel(guild, "vouch_channel_id")
-                if vouch_channel is None:
-                    continue
-                for channel in guild.text_channels:
-                    owner_id = ticket_owner_id(channel)
-                    if owner_id is None:
-                        continue
-                    parts = (channel.topic or "")[len(TICKET_TOPIC_PREFIX):].split(":")
-                    try:
-                        opened_at = int(parts[1]) if len(parts) > 1 else int(channel.created_at.timestamp())
-                        last_reminder = int(parts[2]) if len(parts) > 2 else 0
-                    except (TypeError, ValueError):
-                        opened_at = int(channel.created_at.timestamp())
-                        last_reminder = 0
-                    if now.timestamp() - max(opened_at, last_reminder) < 3 * 3600:
-                        continue
-                    member = guild.get_member(owner_id)
-                    if member is None:
-                        continue
-                    has_recent_vouch = False
-                    try:
-                        async for message in vouch_channel.history(limit=500, after=channel.created_at):
-                            if message.author == bot.user and member in message.mentions:
-                                has_recent_vouch = True
-                                break
-                    except (discord.Forbidden, discord.HTTPException) as error:
-                        log.warning("Could not check recent vouch for ticket %s: %s", channel.id, error)
-                        continue
-                    if has_recent_vouch:
-                        continue
-                    try:
-                        await channel.send(
-                            f"{member.mention} ♡ Just checking in! Have you left your vouch yet? "
-                            f"Please leave a vouch in the configured vouch channel for this ticket before closing. ♡",
-                            allowed_mentions=discord.AllowedMentions(users=[member]),
-                        )
-                        topic_parts = (channel.topic or "")[len(TICKET_TOPIC_PREFIX):].split(":")
-                        while len(topic_parts) < 3:
-                            topic_parts.append("0")
-                        topic_parts[0] = str(owner_id)
-                        topic_parts[1] = str(opened_at)
-                        topic_parts[2] = str(int(now.timestamp()))
-                        await channel.edit(
-                            topic=TICKET_TOPIC_PREFIX + ":".join(topic_parts),
-                            reason="Update ticket vouch reminder timestamp",
-                        )
-                    except discord.HTTPException as error:
-                        log.warning("Could not send ticket reminder in %s: %s", channel.id, error)
-            await asyncio.sleep(300)
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            log.exception("Ticket reminder worker error")
-            await asyncio.sleep(300)
 
 async def process_ticket_inactivity():
     """Close tickets after 48 hours without a customer/staff message, exporting a transcript first."""
