@@ -269,7 +269,6 @@ class AliBot(commands.Bot):
         from giveaways import setup_giveaways
         self.giveaway_worker = await setup_giveaways(self, is_staff)
         self.rename_task = asyncio.create_task(process_channel_renames())
-        self.ticket_inactivity_task = asyncio.create_task(process_ticket_inactivity())
         self.raid_alert_task = asyncio.create_task(process_raid_alerts())
 
         guild_id = os.getenv("DISCORD_GUILD_ID")
@@ -295,9 +294,6 @@ class AliBot(commands.Bot):
         task = getattr(self, "rename_task", None)
         if task:
             task.cancel()
-        inactivity_task = getattr(self, "ticket_inactivity_task", None)
-        if inactivity_task:
-            inactivity_task.cancel()
         raid_task = getattr(self, 'raid_alert_task', None)
         if raid_task:
             raid_task.cancel()
@@ -656,37 +652,6 @@ def ticket_owner_id(channel):
     except (TypeError, ValueError):
         return None
 
-
-async def process_ticket_inactivity():
-    """Close tickets after 48 hours without a customer/staff message, exporting a transcript first."""
-    while True:
-        try:
-            now = discord.utils.utcnow().timestamp()
-            for guild in bot.guilds:
-                for channel in list(guild.text_channels):
-                    topic = channel.topic or ""
-                    if not topic.startswith(TICKET_TOPIC_PREFIX):
-                        continue
-                    parts = topic[len(TICKET_TOPIC_PREFIX):].split(":")
-                    try:
-                        last_activity = int(parts[3]) if len(parts) > 3 else int(channel.created_at.timestamp())
-                    except (TypeError, ValueError):
-                        last_activity = int(channel.created_at.timestamp())
-                    if now - last_activity < 48 * 3600:
-                        continue
-                    reason = "Automatically closed after 48 hours of inactivity."
-                    await make_ticket_transcript(channel, reason)
-                    await send_mod_log(guild, "Ticket auto-closed", f"#{channel.name} was closed after 48 hours without activity.", GRAY)
-                    try:
-                        await channel.delete(reason=reason)
-                    except discord.HTTPException:
-                        log.exception("Could not auto-close inactive ticket %s.", channel.id)
-            await asyncio.sleep(900)
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            log.exception("Ticket inactivity worker error.")
-            await asyncio.sleep(900)
 
 class TicketView(discord.ui.View):
     def __init__(self):
@@ -2192,22 +2157,6 @@ async def on_app_command_error(interaction: discord.Interaction, error: app_comm
         message = "❌ Something went wrong while running that command. Check the bot logs."
     await safe_send(interaction, message, ephemeral=True)
 
-
-@bot.listen("on_message")
-async def ticket_activity_tracker(message: discord.Message):
-    if message.guild is None or message.author.bot or not isinstance(message.channel, discord.TextChannel):
-        return
-    topic = message.channel.topic or ""
-    if not topic.startswith(TICKET_TOPIC_PREFIX):
-        return
-    parts = topic.split(":")
-    if len(parts) < 4:
-        parts.extend(["0"] * (4 - len(parts)))
-    parts[3] = str(int(discord.utils.utcnow().timestamp()))
-    try:
-        await message.channel.edit(topic=":".join(parts), reason="Update ticket activity")
-    except discord.HTTPException:
-        log.warning("Could not update activity timestamp for ticket %s.", message.channel.id)
 
 @bot.listen("on_message")
 async def honeypot_on_message(message: discord.Message):
