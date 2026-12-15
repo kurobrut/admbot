@@ -4,7 +4,7 @@ A `discord.py` bot for **ali's adm house**. It provides private support tickets,
 
 ## Features
 
-- Private categorized support tickets, staff claim buttons, inactivity auto-close, and transcript exports to the mod log.
+- Private categorized support tickets, staff claim buttons, manual closure by the ticket owner or staff, and transcript exports to the mod log.
 - Customer vouches through slash command `/vouch` or prefix command `!vouch`.
 - Proof-image submissions through `/proof`. The image is posted as submitted; if `watermark.png` exists beside `bot.py`, the bot applies it centered.
 - Configurable shop status and welcome/goodbye channel.
@@ -33,7 +33,7 @@ A `discord.py` bot for **ali's adm house**. It provides private support tickets,
 | `/appeal` | Everyone | Submit a moderation appeal privately. |
 | `/reviewappeal` | Staff | Accept or deny a pending appeal and DM the member. |
 | `/setupproof` | Server Administrator | Set the proof submission channel. |
-| `/ticketpanel` | Staff | Send the support ticket panel to a channel. Ticket openers choose between **Support** and **Houses** from a dropdown. Staff can claim tickets; closed and inactive tickets export transcripts to the mod log. Inactive tickets close after 48 hours. |
+| `/ticketpanel` | Staff | Send the support ticket panel to a channel. Ticket openers choose between **Support** and **Houses** from a dropdown. Staff can claim tickets; tickets remain open until the ticket owner or staff manually closes them, and closed tickets export transcripts to the mod log. |
 | `/ping` | Everyone | Check bot latency. |
 | `/proof` | Everyone | Submit a proof image. |
 | `/vouch` | Everyone | Post a customer vouch. |
